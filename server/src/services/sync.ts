@@ -2,7 +2,11 @@ import { prisma } from "../db.js";
 import { getRecentActivities, downloadAndParse } from "./garmin.js";
 import { getUserById } from "./users.js";
 import { computeZones } from "../data/program.js";
-import { osloDayKeyMs, osloNoon } from "../lib/dates.js";
+import { osloDay, osloNoon } from "../lib/dates.js";
+import { dayNum, noonUtc } from "../engine/days.js";
+import { isRunningSport, rankMatches, type MatchCandidate } from "../engine/match.js";
+import { checkGoalsAgainstWorkout, markGoalDoneBySession } from "./goals.js";
+import { ensurePlan } from "./planner.js";
 import type { ParsedWorkout } from "./fit.js";
 
 export interface SyncResult {
@@ -56,14 +60,27 @@ async function doSync(userId: number, limit: number): Promise<SyncResult> {
       const parsed = await downloadAndParse(user, act, computeZones(user.maxHr, user.restHr));
       const workout = await storeWorkout(userId, garminActivityId, act, parsed, typeKey);
       result.imported++;
-      const matched = await matchToPlanned(userId, workout.id, parsed.startTime, parsed.distanceKm ?? null);
+      const matched = await matchToPlanned(userId, workout.id, parsed.startTime, parsed.distanceKm ?? null, {
+        sport: workout.sport,
+        rawType: workout.rawType,
+      });
       if (matched) result.matched++;
+      // Mål uten dato (distanse/tid) nås når en tur viser det
+      await checkGoalsAgainstWorkout(userId, workout);
     } catch (e) {
       result.errors.push(`${garminActivityId}: ${(e as Error).message}`);
     }
   }
 
   await prisma.user.update({ where: { id: userId }, data: { lastGarminSync: new Date() } });
+
+  // Hold planen fire uker fram (og la den gå videre når et mål er passert).
+  // En feil her skal ikke velte selve synken.
+  try {
+    await ensurePlan(userId);
+  } catch (e) {
+    console.error(`Rullering av plan etter synk feilet for bruker ${userId}:`, e);
+  }
   return result;
 }
 
@@ -104,47 +121,43 @@ function downsample<T>(arr: T[], target = 600): T[] {
 }
 
 /**
- * Koble en økt til en ukoblet planlagt økt (samme bruker) innen ±2 dager.
- * Prioritering: (1) samme dag som økten, deretter nærmeste dag; (2) ved flere
- * kandidater like nær i tid – den hvis planlagte distanse passer best med faktisk distanse.
- * Brukeren kan uansett overstyre manuelt etterpå.
+ * Koble en økt til en ukoblet planlagt økt (samme bruker).
+ *  - Bare løpeturer kobles – en sykkeltur skal ikke «fullføre» en løpeøkt.
+ *  - Vanlige økter: innen ±2 dager; samme dag først, så best distanse.
+ *  - Løpsdagen (og delmål): kobles automatisk når turen er løpt på selve dagen
+ *    og er minst 80 % av distansen. Da markeres også målet som nådd.
+ * Reglene ligger i engine/match.ts. Brukeren kan uansett overstyre manuelt etterpå.
  */
 export async function matchToPlanned(
   userId: number,
   workoutId: number,
   when: Date,
-  distanceKm: number | null = null
+  distanceKm: number | null = null,
+  kind: { sport?: string | null; rawType?: string | null } = {}
 ): Promise<boolean> {
-  const dayMs = 24 * 60 * 60 * 1000;
-  const from = new Date(when.getTime() - 2 * dayMs);
-  const to = new Date(when.getTime() + 2 * dayMs);
+  if (!isRunningSport(kind.sport, kind.rawType)) return false;
 
+  const workoutDayN = dayNum(osloDay(when));
   // Bare økter som fortsatt venter: en økt brukeren har hoppet over eller
   // manuelt fullført skal IKKE stjeles av auto-matchingen.
-  const candidates = await prisma.plannedSession.findMany({
+  const rows = await prisma.plannedSession.findMany({
     where: {
       userId,
       workoutId: null,
       status: { in: ["planned", "moved"] },
-      date: { gte: from, lte: to },
-      type: { not: "race" },
+      date: { gte: noonUtc(workoutDayN - 3), lte: noonUtc(workoutDayN + 3) },
     },
+    include: { goal: { select: { kind: true } } },
   });
-  if (candidates.length === 0) return false;
-
-  // Antall hele kalenderdager mellom planlagt dag og øktens dag (0 = samme dag),
-  // regnet i norsk lokaltid – en økt løpt 00:30 lørdag skal telle som lørdag.
-  const workoutDay = osloDayKeyMs(when);
-  const dayDiff = (d: Date) => Math.abs((osloDayKeyMs(d) - workoutDay) / dayMs);
-  // Avvik mellom planlagt og faktisk distanse (ukjent planlagt distanse rangeres sist).
-  const distDiff = (planned: number | null) =>
-    planned != null && distanceKm != null ? Math.abs(planned - distanceKm) : Number.POSITIVE_INFINITY;
-
-  candidates.sort((a, b) => {
-    const dd = dayDiff(a.date) - dayDiff(b.date); // 1) samme/nærmeste dag
-    if (dd !== 0) return dd;
-    return distDiff(a.plannedDistanceKm) - distDiff(b.plannedDistanceKm); // 2) best distansematch
-  });
+  const candidates: MatchCandidate[] = rows.map((r) => ({
+    id: r.id,
+    dayN: dayNum(r.date.toISOString()),
+    type: r.type,
+    plannedDistanceKm: r.plannedDistanceKm,
+    fixedDate: r.type === "race" || (r.type === "test" && r.goal?.kind === "date"),
+  }));
+  const ranked = rankMatches(candidates, workoutDayN, distanceKm);
+  if (ranked.length === 0) return false;
 
   // Fullført-datoen settes til datoen økten FAKTISK ble gjennomført (ikke planlagt dag).
   // Normaliser til kl 12 UTC på den NORSKE kalenderdagen (appens datokonvensjon).
@@ -152,12 +165,15 @@ export async function matchToPlanned(
 
   // Atomisk kobling: to samtidige økter kan ellers velge samme kandidat, der
   // den siste stille overskriver den førstes kobling.
-  for (const candidate of candidates) {
+  for (const candidate of ranked) {
     const linked = await prisma.plannedSession.updateMany({
       where: { id: candidate.id, workoutId: null },
       data: { workoutId, status: "completed", date: doneDate },
     });
-    if (linked.count > 0) return true;
+    if (linked.count > 0) {
+      if (candidate.fixedDate) await markGoalDoneBySession(candidate.id, when);
+      return true;
+    }
   }
   return false;
 }

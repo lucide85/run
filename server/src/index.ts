@@ -7,10 +7,12 @@ import path from "node:path";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { loadConfig, type AppConfig } from "./config.js";
-import { prisma, initDb } from "./db.js";
+import { prisma, initDb, DATA_DIR } from "./db.js";
 import { ah } from "./lib/http.js";
 import { requireAuth, requireAdmin, login, logout, authStatus, me } from "./auth.js";
-import { seedProgram, reconcileLinkedSessions } from "./services/plan.js";
+import { reconcileLinkedSessions } from "./services/plan.js";
+import { ensureUserGoals } from "./services/goals.js";
+import { ensurePlansForAllUsers } from "./services/planner.js";
 import { ensureAdminAndBackfill } from "./services/users.js";
 import { planRouter } from "./routes/plan.js";
 import { settingsRouter } from "./routes/settings.js";
@@ -24,6 +26,7 @@ import { recordsRouter } from "./routes/records.js";
 import { fitnessRouter } from "./routes/fitness.js";
 import { weatherRouter } from "./routes/weather.js";
 import { geoRouter } from "./routes/geo.js";
+import { goalsRouter } from "./routes/goals.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const cfg = loadConfig();
@@ -62,7 +65,7 @@ app.get("/api/health", (_req, res) => res.json({ ok: true }));
 // Sesjoner lagres som filer på datavolumet – innloggingene overlever
 // omstart/oppdatering av containeren (i motsetning til MemoryStore).
 const FileStore = FileStoreFactory(session);
-const sessionsDir = path.resolve(__dirname, "..", "prisma", "data", "sessions");
+const sessionsDir = path.join(DATA_DIR, "sessions");
 fs.mkdirSync(sessionsDir, { recursive: true });
 app.use(
   session({
@@ -109,6 +112,7 @@ app.use("/api/records", ah(requireAuth), recordsRouter);
 app.use("/api/fitness", ah(requireAuth), fitnessRouter);
 app.use("/api/weather", ah(requireAuth), weatherRouter);
 app.use("/api/geo", ah(requireAuth), geoRouter);
+app.use("/api/goals", ah(requireAuth), goalsRouter);
 app.use("/api/admin", ah(requireAuth), requireAdmin, adminRouter);
 
 // --- Statisk frontend i produksjon ---
@@ -138,14 +142,32 @@ const port = cfg.server.port || 3001;
 async function start() {
   await initDb();
 
-  // Sikre admin-bruker + backfill gammel data, og seed admins program ved første oppstart
-  const admin = await ensureAdminAndBackfill();
-  const created = await seedProgram(admin.id);
-  if (created > 0) console.log(`✅ Seedet ${created} planlagte økter for admin ved oppstart.`);
+  // Sikre admin-bruker + backfill gammel data.
+  await ensureAdminAndBackfill();
+
+  // Mål (v2): alle brukere får det stående målet, og et gammelt løpsmål flyttes
+  // til et mål (ferdig hvis datoen er passert). Ingenting slettes.
+  for (const u of await prisma.user.findMany()) {
+    try {
+      await ensureUserGoals(u);
+    } catch (e) {
+      console.error(`Kunne ikke klargjøre mål for bruker ${u.id}:`, e);
+    }
+  }
 
   // Rydd opp eldre koblede økter som feilaktig står som "moved"/"planned"
   const reconciled = await reconcileLinkedSessions();
   if (reconciled > 0) console.log(`✅ Forenet ${reconciled} koblede økter til "fullført" ved oppstart.`);
+
+  // Planen rulles videre av planmotoren: fire uker ligger alltid klare. Det
+  // gamle faste 2026-programmet seedes ikke lenger ved oppstart (feil 9).
+  const rollPlans = async () => {
+    const created = await ensurePlansForAllUsers();
+    if (created > 0) console.log(`✅ Planen er rullet videre: ${created} nye økter.`);
+  };
+  await rollPlans().catch((e) => console.error("Rullering av plan ved oppstart feilet:", e));
+  // Appen kan stå på i ukevis: rull videre noen ganger i døgnet
+  setInterval(() => rollPlans().catch((e) => console.error("Rullering av plan feilet:", e)), 6 * 60 * 60 * 1000).unref();
 
   const server = app.listen(port, () => {
     console.log(`\n🏃 Treningsapp-server kjører på http://localhost:${port}`);

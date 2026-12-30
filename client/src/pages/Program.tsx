@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, PlannedSession, PlanProposal, RegenProposal, Settings } from "../api/client";
+import { api, Goal, GoalPreview, PlannedSession, PlanProposal, RegenProposal, Settings } from "../api/client";
 import { PageTitle, Button, Card, Spinner, TypeBadge, StatusBadge } from "../components/ui";
 import { Markdown } from "../components/Markdown";
-import { dateShort, dist, pace, SESSION_COLORS, SESSION_LABELS } from "../lib/format";
+import { dateNo, dateShort, dist, pace, SESSION_COLORS, SESSION_LABELS } from "../lib/format";
 
 const PHASE_NAMES: Record<number, string> = {
   1: "Fase 1 — Grunnlag",
@@ -33,12 +33,20 @@ export default function Program() {
   const [regenDetails, setRegenDetails] = useState(false);
   const [applyingRegen, setApplyingRegen] = useState(false);
 
+  // Mål: legg til / fjern med planmotoren (viser hva som endres før noe lagres)
+  const [goals, setGoals] = useState<Goal[]>([]);
+  const [gPrev, setGPrev] = useState<GoalPreview | null>(null);
+  const [gBusy, setGBusy] = useState(false);
+  const [rmPrev, setRmPrev] = useState<{ goal: Goal; preview: GoalPreview } | null>(null);
+  const [gOpts, setGOpts] = useState<{ secondary: boolean; demoteGoalId: number | null }>({ secondary: false, demoteGoalId: null });
+
   async function load() {
     setError(null);
     try {
-      const [s, st] = await Promise.all([api.sessions(), api.settings().catch(() => null)]);
+      const [s, st, g] = await Promise.all([api.sessions(), api.settings().catch(() => null), api.goals().catch(() => null)]);
       setSessions(s);
       if (st) setSettings(st);
+      if (g) setGoals(g.goals);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -48,6 +56,16 @@ export default function Program() {
   useEffect(() => {
     load();
   }, []);
+
+  // Planen ruller videre, så lista blir lang: hopp rett til uka vi er i.
+  const scrolled = useRef(false);
+  useEffect(() => {
+    if (scrolled.current || loading || !sessions.length) return;
+    const el = document.getElementById("uke-na");
+    if (!el) return;
+    scrolled.current = true;
+    el.scrollIntoView({ block: "start" });
+  }, [sessions, loading]);
 
   async function propose() {
     setProposing(true);
@@ -75,12 +93,87 @@ export default function Program() {
     }
   }
 
+  const goalInput = (opts = gOpts) => ({
+    kind: "date" as const,
+    title: rName.trim(),
+    date: rDate,
+    distanceKm: rDist,
+    priority: opts.secondary ? ("secondary" as const) : ("main" as const),
+  });
+
+  // Vis hva som endres hvis målet legges til. Lagrer ingenting.
+  async function previewGoal(opts = gOpts) {
+    if (!rDate || !(rDist > 0)) {
+      alert("Fyll inn dato og distanse for målet.");
+      return;
+    }
+    setGOpts(opts);
+    setGBusy(true);
+    setRegen(null);
+    try {
+      setGPrev(await api.goalPreview({ action: "add", goal: goalInput(opts), demoteGoalId: opts.demoteGoalId ?? undefined }));
+    } catch (e) {
+      setGPrev(null);
+      alert((e as Error).message);
+    } finally {
+      setGBusy(false);
+    }
+  }
+
+  // Brukeren har sagt ja: lagre målet og bytt ut den kommende planen
+  async function saveGoal() {
+    setGBusy(true);
+    try {
+      await api.goalAdd({ goal: goalInput(), demoteGoalId: gOpts.demoteGoalId ?? undefined });
+      setGPrev(null);
+      setRName("");
+      setRDate("");
+      setRegenOpen(false);
+      await load();
+    } catch (e) {
+      alert(`Kunne ikke lagre målet: ${(e as Error).message}`);
+    } finally {
+      setGBusy(false);
+    }
+  }
+
+  // Vis hva som endres hvis målet fjernes. Lagrer ingenting.
+  async function previewRemove(g: Goal) {
+    setGBusy(true);
+    setGPrev(null);
+    try {
+      setRmPrev({ goal: g, preview: await api.goalPreview({ action: "remove", id: g.id }) });
+    } catch (e) {
+      setRmPrev(null);
+      alert((e as Error).message);
+    } finally {
+      setGBusy(false);
+    }
+  }
+
+  // Brukeren har sagt ja: fjern målet og legg planen om
+  async function removeGoal() {
+    if (!rmPrev) return;
+    setGBusy(true);
+    try {
+      await api.goalRemove(rmPrev.goal.id);
+      setRmPrev(null);
+      await load();
+    } catch (e) {
+      alert(`Kunne ikke fjerne målet: ${(e as Error).message}`);
+    } finally {
+      setGBusy(false);
+    }
+  }
+
   function openRegen() {
-    // Prefyll fra dagens mål/plan
-    setRName(settings?.race.name ?? "");
-    setRDate((settings?.race.date ?? "").slice(0, 10));
-    const raceSession = sessions.find((s) => s.type === "race");
-    setRDist(raceSession?.plannedDistanceKm ?? 10);
+    // Prefyll fra målet som styrer nå (tomt når det er det stående målet)
+    const dated = settings?.focus?.kind === "date";
+    setRName(dated ? settings?.race.name ?? "" : "");
+    setRDate(dated ? (settings?.race.date ?? "").slice(0, 10) : "");
+    setRDist(settings?.focus?.distanceKm ?? 10);
+    setGPrev(null);
+    setGOpts({ secondary: false, demoteGoalId: null });
     setRInstr("");
     setRegen(null);
     setRegenDetails(false);
@@ -95,6 +188,7 @@ export default function Program() {
     }
     setRegenLoading(true);
     setRegen(null);
+    setGPrev(null);
     try {
       setRegen(
         await api.regeneratePropose({ raceName: rName, raceDate: rDate, raceDistanceKm: rDist, instructions: rInstr })
@@ -146,7 +240,10 @@ export default function Program() {
     byWeek.get(s.week)!.push(s);
   }
   const weeks = [...byWeek.keys()].sort((a, b) => a - b);
-  let lastPhase = 0;
+  let lastPhase = "";
+  // Uka vi er i: første uke som har en økt i dag eller senere.
+  const startOfToday = new Date(new Date().toDateString()).getTime();
+  const currentWeek = weeks.find((w) => byWeek.get(w)!.some((x) => new Date(x.date).getTime() >= startOfToday));
 
   // Dynamisk undertittel – utledes fra brukerens egen plan (ikke hardkodet lengde).
   const perWeekCounts = weeks.map((w) => byWeek.get(w)!.filter((s) => s.type !== "race").length).filter((n) => n > 0);
@@ -156,11 +253,15 @@ export default function Program() {
           perWeekCounts.filter((v) => v === b).length - perWeekCounts.filter((v) => v === a).length
       )[0]
     : 0;
-  const raceKm = sessions.find((s) => s.type === "race")?.plannedDistanceKm ?? null;
+  // Bare et løp som ligger foran oss teller som «mot X km» – ikke et som er løpt.
+  const todayMs = new Date(new Date().toDateString()).getTime();
+  const raceKm =
+    sessions.find((s) => s.type === "race" && s.status !== "completed" && new Date(s.date).getTime() >= todayMs)
+      ?.plannedDistanceKm ?? null;
   const subtitle = [
     weeks.length ? `${weeks.length} ${weeks.length === 1 ? "uke" : "uker"}` : null,
     perWeek ? `${perWeek} ${perWeek === 1 ? "økt" : "økter"} i uken` : null,
-    raceKm ? `mot ${raceKm % 1 === 0 ? raceKm : raceKm.toFixed(1)} km` : "din personlige plan",
+    raceKm ? `mot ${raceKm % 1 === 0 ? raceKm : raceKm.toFixed(1)} km` : "ruller videre uke for uke",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -177,8 +278,8 @@ export default function Program() {
               {proposing ? "Vurderer…" : "AI-tilpass plan"}
             </Button>
             <Button variant="secondary" onClick={openRegen}>
-              <i className="fa-solid fa-rotate" />
-              Regenerer program
+              <i className="fa-solid fa-flag-checkered" />
+              Mål og program
             </Button>
           </div>
         }
@@ -188,8 +289,8 @@ export default function Program() {
         <div className="card mb24" style={{ borderColor: "var(--t-langtur)" }}>
           <div className="card-head">
             <h3 style={{ margin: 0, fontWeight: 700 }}>
-              <i className="fa-solid fa-rotate" style={{ color: "var(--t-langtur)", marginRight: 8 }} />
-              Regenerer programmet
+              <i className="fa-solid fa-flag-checkered" style={{ color: "var(--t-langtur)", marginRight: 8 }} />
+              Mål og program
             </h3>
             <button
               className="link muted"
@@ -200,8 +301,62 @@ export default function Program() {
             </button>
           </div>
           <div className="card-body">
+            <div className="sec-label" style={{ marginBottom: 8 }}>Målene dine</div>
+            <div style={{ display: "flex", flexDirection: "column", gap: 6, marginBottom: 18 }}>
+              {goals
+                .filter((g) => g.status === "active")
+                .map((g) => (
+                  <div
+                    key={g.id}
+                    className="flex between items-center"
+                    style={{ background: "var(--grey-50)", borderRadius: 10, padding: "8px 12px", fontSize: 13.5, gap: 10 }}
+                  >
+                    <span style={{ minWidth: 0 }}>
+                      <b>{g.title}</b>
+                      <span className="muted">
+                        {g.kind === "default"
+                          ? " · stående mål, uten dato"
+                          : `${g.date ? ` · ${dateNo(g.date)}` : ""}${g.distanceKm ? ` · ${dist(g.distanceKm)}` : ""}${
+                              g.priority === "secondary" ? " · delmål" : ""
+                            }`}
+                      </span>
+                    </span>
+                    {g.kind !== "default" && (
+                      <button
+                        className="link muted"
+                        style={{ fontSize: 13, background: "none", border: "none", padding: 0, fontFamily: "inherit", flexShrink: 0 }}
+                        onClick={() => previewRemove(g)}
+                        disabled={gBusy}
+                      >
+                        Fjern
+                      </button>
+                    )}
+                  </div>
+                ))}
+            </div>
+
+            {rmPrev && (
+              <div style={{ background: "var(--grey-50)", borderRadius: 12, padding: "14px 16px", marginBottom: 18 }}>
+                <div className="sec-label" style={{ marginBottom: 6 }}>Fjerne «{rmPrev.goal.title}»?</div>
+                <div style={{ fontSize: 14, fontWeight: 600 }}>{rmPrev.preview.summary}</div>
+                <div className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+                  {rmPrev.preview.sessionsRemoved} kommende økter byttes ut med {rmPrev.preview.sessionsAdded} nye. Fullførte økter røres ikke.
+                </div>
+                <div className="flex gap8" style={{ marginTop: 12 }}>
+                  <Button onClick={removeGoal} disabled={gBusy}>
+                    <i className="fa-solid fa-check" />
+                    Ja, fjern målet
+                  </Button>
+                  <Button variant="ghost" onClick={() => setRmPrev(null)} disabled={gBusy}>
+                    Avbryt
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <div className="sec-label" style={{ marginBottom: 6 }}>Legg til et løp</div>
             <p className="muted" style={{ marginTop: 0, fontSize: 13.5 }}>
-              Juster målet og beskriv hva du ønsker endret. AI lager et forslag for resten av perioden – fullførte økter beholdes.
+              Planen teller bakover fra dagen: bygging, spissing og nedtrapping. Du ser hva som endres før noe lagres, og fullførte økter røres aldri.
             </p>
 
             <div className="grid g3" style={{ gap: 12 }}>
@@ -227,7 +382,7 @@ export default function Program() {
             </div>
 
             <div className="field" style={{ marginTop: 12 }}>
-              <label>Ønskede endringer</label>
+              <label>Ønsker til AI-treneren (bare for AI-forslag)</label>
               <textarea
                 className="input"
                 rows={3}
@@ -237,12 +392,59 @@ export default function Program() {
               />
             </div>
 
-            <div className="flex gap8" style={{ marginTop: 14 }}>
-              <Button variant="ai" onClick={regeneratePropose} disabled={regenLoading}>
+            <div className="flex gap8 wrap" style={{ marginTop: 14 }}>
+              <Button onClick={() => previewGoal({ secondary: false, demoteGoalId: null })} disabled={gBusy || regenLoading}>
+                <i className={`fa-solid ${gBusy ? "fa-arrows-rotate fa-spin" : "fa-eye"}`} />
+                Vis hva som endres
+              </Button>
+              <Button variant="ai" onClick={regeneratePropose} disabled={regenLoading || gBusy}>
                 <i className={`fa-solid ${regenLoading ? "fa-arrows-rotate fa-spin" : "fa-wand-magic-sparkles"}`} />
-                {regenLoading ? "Lager forslag…" : "Lag forslag"}
+                {regenLoading ? "Lager forslag…" : "La AI bygge planen i stedet"}
               </Button>
             </div>
+
+            {gPrev && (
+              <div style={{ marginTop: 16, background: "var(--grey-50)", borderRadius: 12, padding: "14px 16px" }}>
+                <div className="sec-label" style={{ marginBottom: 6 }}>Dette endres</div>
+                <p style={{ margin: "0 0 6px", fontSize: 14, fontWeight: 600 }}>{gPrev.summary}</p>
+                <p className="muted" style={{ margin: "0 0 8px", fontSize: 12.5 }}>
+                  {gPrev.sessionsRemoved} kommende økter byttes ut med {gPrev.sessionsAdded} nye. Fullførte økter røres ikke.
+                </p>
+                {gPrev.warnings.map((w) => (
+                  <p key={w} style={{ margin: "0 0 6px", fontSize: 13, color: "#9a6308" }}>
+                    <i className="fa-solid fa-triangle-exclamation" style={{ marginRight: 7 }} />
+                    {w}
+                  </p>
+                ))}
+                {gPrev.conflict ? (
+                  <>
+                    <p style={{ margin: "8px 0", fontSize: 13.5, fontWeight: 600 }}>{gPrev.conflict.error}</p>
+                    <div className="flex gap8 wrap">
+                      <Button
+                        variant="secondary"
+                        onClick={() => previewGoal({ secondary: false, demoteGoalId: gPrev.conflict!.conflictWith[0].id })}
+                        disabled={gBusy}
+                      >
+                        Det nye er hovedmålet
+                      </Button>
+                      <Button variant="secondary" onClick={() => previewGoal({ secondary: true, demoteGoalId: null })} disabled={gBusy}>
+                        «{gPrev.conflict.conflictWith[0].title}» er hovedmålet
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex gap8" style={{ marginTop: 10 }}>
+                    <Button onClick={saveGoal} disabled={gBusy}>
+                      <i className={`fa-solid ${gBusy ? "fa-arrows-rotate fa-spin" : "fa-check"}`} />
+                      Ja, legg til målet
+                    </Button>
+                    <Button variant="ghost" onClick={() => setGPrev(null)} disabled={gBusy}>
+                      Avbryt
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {regen && (
               <div style={{ marginTop: 20, borderTop: "1px solid var(--border-subtle)", paddingTop: 16 }}>
@@ -370,20 +572,27 @@ export default function Program() {
       )}
 
       {weeks.map((week) => {
-        const ws = byWeek.get(week)!.sort((a, b) => a.slot - b.slot);
-        const phase = ws[0].phase;
+        const ws = byWeek.get(week)!.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime() || a.slot - b.slot);
+        // Motorens økter bærer sitt eget fasenavn (Grunntrening, Bygging, …);
+        // eldre planer bruker de fire faste fasene.
+        const phase = ws[0].origin === "engine" ? ws[0].phaseName : PHASE_NAMES[ws[0].phase] ?? ws[0].phaseName;
         const showPhase = phase !== lastPhase;
         lastPhase = phase;
         return (
-          <div key={week}>
+          <div key={week} id={week === currentWeek ? "uke-na" : undefined} style={{ scrollMarginTop: 16 }}>
             {showPhase && (
               <div className="sec-label" style={{ marginBottom: 14, marginTop: 8 }}>
-                {PHASE_NAMES[phase] ?? ws[0].phaseName}
+                {phase}
               </div>
             )}
             <div className="card" style={{ marginBottom: 16 }}>
               <div className="card-head">
-                <h3>Uke {week}</h3>
+                <h3>
+                  Uke {week}
+                  {ws.some((x) => x.lightWeek) && ws[0].origin === "engine" && (
+                    <span className="muted" style={{ fontWeight: 600, fontSize: 13, marginLeft: 8 }}>· lett uke</span>
+                  )}
+                </h3>
                 <span className="muted" style={{ fontSize: 13, fontWeight: 600 }}>{dateShort(ws[0].date)}</span>
               </div>
               <div className="card-body">
@@ -412,6 +621,12 @@ export default function Program() {
                             <span className="tnum" style={{ fontSize: 14, fontWeight: 800 }}>{dist(s.plannedDistanceKm)}</span>
                           )}
                         </div>
+                        {s.limitNote && (
+                          <div className="muted" style={{ fontSize: 12, marginTop: 6 }} title={s.limitNote}>
+                            <i className="fa-solid fa-shield-halved" style={{ marginRight: 6 }} />
+                            {s.limitNote}
+                          </div>
+                        )}
                         {s.targetPaceMinSec && (
                           <div className="muted tnum" style={{ fontSize: 12, marginTop: 6 }}>
                             <i className="fa-solid fa-gauge-simple-high" style={{ color: SESSION_COLORS[s.type], marginRight: 6 }} />

@@ -6,6 +6,8 @@ import { regenerateDates } from "../services/plan.js";
 import { encrypt } from "../lib/crypto.js";
 import { clearGarminClient, beginGarminLogin, completeGarminMfa } from "../services/garmin.js";
 import { ah } from "../lib/http.js";
+import { currentFocus, ensurePlan, replanFromToday } from "../services/planner.js";
+import { ensureUserGoals } from "../services/goals.js";
 
 export const settingsRouter = Router();
 
@@ -13,8 +15,13 @@ export const settingsRouter = Router();
 settingsRouter.get("/", ah(async (req, res) => {
   const cfg = loadConfig();
   const user = await currentUser(req);
+  await ensureUserGoals(user);
+  // Det som styrer planen NÅ: nærmeste kommende hovedmål, ellers det stående målet.
+  // Et løp som er ferdig vises ikke lenger som mål (feil 8).
+  const focus = await currentFocus(user);
   res.json({
-    race: { name: user.raceName ?? cfg.race.name, date: user.raceDate ?? null },
+    race: { name: focus.title, date: focus.date },
+    focus,
     training: {
       startDate: cfg.training.startDate,
       days: user.trainingDaysJson ? JSON.parse(user.trainingDaysJson) : cfg.training.days,
@@ -65,7 +72,19 @@ settingsRouter.put("/", ah(async (req, res) => {
   }
 
   await prisma.user.update({ where: { id: user.id }, data });
-  if (regenerate) await regenerateDates(user.id, days);
+  if (regenerate) {
+    // Ligger det en eldre plan eller AI-plan foran oss, flyttes øktene som før.
+    // Er det motorens plan, lages den kommende planen på nytt for de nye dagene.
+    const other = await prisma.plannedSession.count({
+      where: { userId: user.id, origin: { not: "engine" }, type: { not: "race" }, status: { in: ["planned", "moved"] }, date: { gte: new Date() } },
+    });
+    if (other > 0) {
+      await regenerateDates(user.id, days);
+      await ensurePlan(user.id);
+    } else if (!user.mustOnboard) {
+      await replanFromToday(user.id);
+    }
+  }
 
   res.json({ ok: true, regenerated: regenerate });
 }));

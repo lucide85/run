@@ -68,6 +68,7 @@ export const SESSION_COLORS: Record<string, string> = {
   quality: "#E59B2E", // kvalitet
   long: "#7A52CC", // langtur
   race: "#D7263D", // løp
+  test: "#3F4A5A", // test (5 km-test / delmål)
 };
 
 export const SESSION_LABELS: Record<string, string> = {
@@ -75,6 +76,7 @@ export const SESSION_LABELS: Record<string, string> = {
   quality: "Kvalitet",
   long: "Langtur",
   race: "Løp",
+  test: "Test",
 };
 
 // Mapper øktas type-nøkkel (DB) til design.css chip-klassesuffiks
@@ -83,6 +85,7 @@ export const TYPE_DESIGN: Record<string, string> = {
   quality: "kvalitet",
   long: "langtur",
   race: "lop",
+  test: "test",
 };
 
 export const WEEKDAYS = [

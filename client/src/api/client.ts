@@ -3,10 +3,17 @@ export interface PlannedSession {
   week: number;
   phase: number;
   phaseName: string;
-  type: "easy" | "quality" | "long" | "race";
+  type: "easy" | "quality" | "long" | "race" | "test";
   slot: number;
   title: string;
   description: string;
+  /** Målet økten hører til, og hvem som laget den: gammel plan, AI eller planmotoren. */
+  goalId?: number | null;
+  origin?: "legacy" | "ai" | "engine";
+  lightWeek?: boolean;
+  expectedLoad?: number | null;
+  /** Forklaring når en av grensene har endret økten (f.eks. kortet ned til 10 %-taket). */
+  limitNote?: string | null;
   targetZone?: string | null;
   targetPaceMinSec?: number | null;
   targetPaceMaxSec?: number | null;
@@ -78,8 +85,92 @@ export interface WeightLog {
   weightKg: number;
 }
 
+/** Det som styrer planen nå: nærmeste kommende hovedmål, ellers det stående målet. */
+export interface Focus {
+  kind: "date" | "default";
+  goalId: number | null;
+  title: string;
+  date: string | null;
+  distanceKm: number | null;
+  daysLeft: number | null;
+  phaseName: string | null;
+  /** Uke 1–4 i blokka (4 = lett uke). Null når uka ikke har økter. */
+  blockWeek: number | null;
+  lightWeek: boolean;
+  runsPerWeek: number;
+}
+
+export interface Goal {
+  id: number;
+  kind: "default" | "date" | "time" | "distance" | "habit";
+  title: string;
+  date: string | null;
+  distanceKm: number | null;
+  targetTimeSec: number | null;
+  runsPerWeek: number | null;
+  endDate: string | null;
+  priority: "main" | "secondary";
+  status: "active" | "done" | "cancelled";
+  completedAt: string | null;
+  progress?: { weeks: number; hit: number; thisWeek: number };
+}
+
+export interface GoalInput {
+  kind: "date" | "time" | "distance" | "habit";
+  title?: string;
+  date?: string;
+  distanceKm?: number;
+  targetTimeSec?: number;
+  runsPerWeek?: number;
+  endDate?: string;
+  priority?: "main" | "secondary";
+}
+
+export interface OutlineWeek {
+  monday: string;
+  week: number;
+  phaseKey: string;
+  phaseName: string;
+  goalId: number | null;
+  light: boolean;
+  km: number;
+  detail: boolean;
+  sessions: { date: string; type: string; title: string; distanceKm: number; load: number; hard: boolean; limitNote?: string }[];
+}
+
+export interface PhaseSpan {
+  from: string;
+  to: string;
+  phaseKey: string;
+  phaseName: string;
+  goalId: number | null;
+}
+
+export interface GoalsOverview {
+  goals: Goal[];
+  weeks: OutlineWeek[];
+  spans: PhaseSpan[];
+  steering: { goalId: number | null; kind: string; title: string; phaseKey: string; phaseName: string };
+  warnings: string[];
+}
+
+/** Hva som vil endre seg hvis et mål legges til, endres eller fjernes. Ingenting er lagret. */
+export interface GoalPreview {
+  summary: string;
+  changedWeeks: number;
+  firstChange: string | null;
+  sessionsRemoved: number;
+  sessionsAdded: number;
+  warnings: string[];
+  current: OutlineWeek[];
+  proposed: OutlineWeek[];
+  spans: PhaseSpan[];
+  conflict: { error: string; conflictWith: { id: number; title: string; date: string | null }[] } | null;
+}
+
 export interface Settings {
   race: { name: string; date: string | null };
+  focus?: Focus;
   training: { startDate: string; days: string[]; maxHr: number; restHr: number; watchModel: string };
   role: "admin" | "user";
   nickname: string;
@@ -168,8 +259,9 @@ export interface OnboardingAnswers {
   typicalDistanceKm?: number;
   typicalPace?: string;
   raceName?: string;
-  raceDate: string;
-  raceDistanceKm: number;
+  /** Valgfri: uten løpsdato trener du mot det stående målet. */
+  raceDate?: string;
+  raceDistanceKm?: number;
   daysPerWeek: number;
   maxHr?: number;
   restHr?: number;
@@ -181,6 +273,7 @@ export interface GenerateResult {
   questions?: string[];
   created?: number;
   summary?: string;
+  warnings?: string[];
 }
 
 export interface SyncResult {
@@ -195,7 +288,7 @@ export interface PlanProposal {
   evaluation: string;
   changes: {
     sessionId: number;
-    field: "description" | "title" | "date";
+    field: "description" | "title" | "date" | "plannedDistanceKm" | "targetZone" | "targetPace";
     before: string;
     after: string;
     change: string;
@@ -302,6 +395,23 @@ export const api = {
   // onboarding / AI-plan
   generatePlan: (answers: OnboardingAnswers, force = false) =>
     req<GenerateResult>("/api/onboarding/generate", { method: "POST", body: JSON.stringify({ answers, force }) }),
+
+  // mål (v2)
+  goals: () => req<GoalsOverview>("/api/goals"),
+  goalPreview: (body: { action: "add" | "update" | "remove"; id?: number; goal?: GoalInput; demoteGoalId?: number }) =>
+    req<GoalPreview>("/api/goals/preview", { method: "POST", body: JSON.stringify(body) }),
+  goalAdd: (body: { goal: GoalInput; demoteGoalId?: number }) =>
+    req<{ goal: Goal; created: number; removed: number; warnings: string[] }>("/api/goals", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
+  goalUpdate: (id: number, body: { goal: GoalInput; demoteGoalId?: number }) =>
+    req<{ goal: Goal; created: number; removed: number; warnings: string[] }>(`/api/goals/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  goalRemove: (id: number) =>
+    req<{ ok: true; created: number; removed: number; warnings: string[] }>(`/api/goals/${id}`, { method: "DELETE" }),
 
   // admin
   adminUsers: () => req<AdminUser[]>("/api/admin/users"),

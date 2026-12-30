@@ -1,29 +1,26 @@
 import { Router } from "express";
 import { currentUser } from "../auth.js";
 import { ah } from "../lib/http.js";
-import { generatePlan, type OnboardingAnswers } from "../services/aiPlan.js";
+import { onboardUser, type OnboardingAnswers } from "../services/planner.js";
 
 export const onboardingRouter = Router();
 
-// Generer (eller regenerer) en AI-treningsplan basert på svar fra brukeren.
-// `force=true` hopper over oppfølgingsspørsmål.
+// Start en bruker: lagre svarene og lag planen med planmotoren.
+// Løpsdato er valgfri – uten den trener brukeren mot det stående målet.
 onboardingRouter.post("/generate", ah(async (req, res) => {
   const user = await currentUser(req);
   const answers = req.body?.answers as OnboardingAnswers;
-  const force = !!req.body?.force;
-
-  if (!answers?.raceDate || !answers?.raceDistanceKm || !answers?.daysPerWeek) {
-    return res.status(400).json({ error: "Mangler løpsdato, distanse eller antall dager per uke" });
+  if (!answers?.daysPerWeek) {
+    return res.status(400).json({ error: "Mangler antall økter per uke" });
   }
 
   try {
-    const result = await generatePlan(user, answers, force);
-    res.json(result);
+    res.json(await onboardUser(user, answers));
   } catch (e) {
-    console.error("Onboarding-generering feilet:", e);
     const isValidation = e instanceof Error && e.name === "ValidationError";
+    if (!isValidation) console.error("Oppstart av plan feilet:", e);
     res
       .status(isValidation ? 400 : 500)
-      .json({ error: isValidation ? (e as Error).message : "Kunne ikke generere plan. Prøv igjen." });
+      .json({ error: isValidation ? (e as Error).message : "Kunne ikke lage plan. Prøv igjen." });
   }
 }));

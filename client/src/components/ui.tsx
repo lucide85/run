@@ -47,7 +47,7 @@ export function Stat({ label, value, hint }: { label: string; value: ReactNode; 
 export function Chip({ kind, children }: { kind: string; children: ReactNode }) {
   const known = ["rolig", "kvalitet", "langtur", "lop", "fullfort", "plan", "admin", "user"];
   const cls = known.includes(kind) ? `chip-${kind}` : "chip-plan";
-  const dot = ["rolig", "kvalitet", "langtur", "lop", "fullfort"].includes(kind);
+  const dot = ["rolig", "kvalitet", "langtur", "lop", "test", "fullfort"].includes(kind);
   return (
     <span className={`chip ${cls}`}>
       {dot && <span className="dot" />}

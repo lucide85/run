@@ -1,4 +1,4 @@
-import { seedProgram } from "../services/plan.js";
+import { ensurePlan } from "../services/planner.js";
 import { ensureAdminAndBackfill } from "../services/users.js";
 import { prisma } from "../db.js";
 
@@ -28,11 +28,13 @@ async function main() {
     }
   }
 
-  const created = await seedProgram(admin.id, force);
+  // Planen lages av planmotoren (fire uker fram). Det gamle faste programmet seedes ikke lenger.
+  if (force) await prisma.plannedSession.deleteMany({ where: { userId: admin.id } });
+  const created = await ensurePlan(admin.id);
   if (created > 0) {
-    console.log(`✅ Seedet ${created} planlagte økter for admin (${admin.email}).`);
+    console.log(`✅ La inn ${created} planlagte økter for admin (${admin.email}).`);
   } else {
-    console.log("ℹ️  Admin har allerede en plan (bruk --force for å regenerere).");
+    console.log("ℹ️  Admin har allerede en plan fire uker fram (bruk --force for å lage den på nytt).");
   }
 }
 

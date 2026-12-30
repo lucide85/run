@@ -1,6 +1,22 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { PrismaClient } from "@prisma/client";
 
-export const prisma = new PrismaClient();
+/**
+ * Datamappa (database + sesjoner). Standard er server/prisma/data; sett
+ * TRENINGSAPP_DATA_DIR for å kjøre mot en KOPI – f.eks. når en migrering
+ * eller ny planlogikk skal prøves uten å røre de ekte dataene.
+ */
+const DEFAULT_DATA_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "prisma", "data");
+export const DATA_DIR = process.env.TRENINGSAPP_DATA_DIR
+  ? path.resolve(process.env.TRENINGSAPP_DATA_DIR)
+  : DEFAULT_DATA_DIR;
+
+export const prisma = new PrismaClient(
+  process.env.TRENINGSAPP_DATA_DIR
+    ? { datasourceUrl: `file:${path.join(DATA_DIR, "treningsapp.db").replace(/\\/g, "/")}` }
+    : undefined
+);
 
 /**
  * SQLite-innstillinger for jevn drift: WAL lar lesing skje samtidig som en

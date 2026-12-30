@@ -373,13 +373,15 @@ export default function SettingsPage({ onChange }: { onChange: () => void }) {
 
       <div className="card mb18">
         <div className="card-head">
-          <h3>Løp</h3>
+          <h3>Mål</h3>
         </div>
         <div className="card-body">
-          <p className="muted" style={{ fontSize: 13.5, marginTop: 0, marginBottom: 10 }}>Målløpet ditt — driver nedtellingen og hele planen.</p>
+          <p className="muted" style={{ fontSize: 13.5, marginTop: 0, marginBottom: 10 }}>
+            Det som styrer planen nå. Mål legger du til og fjerner under Treningsprogram.
+          </p>
           <div style={{ fontSize: 14, fontWeight: 600 }}>
             {settings.race.name}
-            {settings.race.date ? ` – ${dateNo(settings.race.date)}` : " – dato ikke satt"}
+            {settings.race.date ? ` – ${dateNo(settings.race.date)}` : " – ingen dato, planen ruller videre"}
           </div>
         </div>
       </div>

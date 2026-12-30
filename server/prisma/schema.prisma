@@ -42,13 +42,43 @@ model User {
   trainingDaysJson      String? // JSON: ["Tue","Thu","Sun"]
   onboardingAnswersJson String?
 
+  // v2: mandag i programuke 1 (stabil ukenummerering når planen ruller videre),
+  // og tidspunktet det gamle løpsmålet (raceName/raceDate) ble kopiert til Goal.
+  planEpoch             DateTime?
+  goalsMigratedAt       DateTime?
+
   createdAt             DateTime  @default(now())
 
+  goals             Goal[]
   plannedSessions   PlannedSession[]
   workouts          Workout[]
   weightLogs        WeightLog[]
   planChanges       PlanChange[]
   ignoredActivities IgnoredActivity[]
+}
+
+/// Et mål brukeren trener mot. Alle har nøyaktig ett stående mål (kind "default")
+/// uten dato; øvrige mål legges til i appen og styrer planen når de nærmer seg.
+model Goal {
+  id            Int       @id @default(autoincrement())
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId        Int
+  kind          String // "default" | "date" | "time" | "distance" | "habit"
+  title         String
+  date          DateTime? // måldag (kl 12 UTC) – kun "date"
+  distanceKm    Float?
+  targetTimeSec Int?
+  runsPerWeek   Int? // vanemål: antall turer per uke
+  endDate       DateTime? // vanemål: til og med denne dagen
+  priority      String    @default("main") // "main" | "secondary"
+  status        String    @default("active") // "active" | "done" | "cancelled"
+  completedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  plannedSessions PlannedSession[]
+
+  @@index([userId])
 }
 
 /// Planlagt økt i en brukers treningsplan
@@ -59,7 +89,7 @@ model PlannedSession {
   week              Int
   phase             Int
   phaseName         String
-  type              String // "easy" | "quality" | "long" | "race"
+  type              String // "easy" | "quality" | "long" | "race" | "test"
   slot              Int
   title             String
   description       String
@@ -76,10 +106,20 @@ model PlannedSession {
   workout           Workout?  @relation(fields: [workoutId], references: [id])
   workoutId         Int?      @unique
   aiMessages        AiMessage[]
+
+  // v2 – planmotoren
+  goal              Goal?     @relation(fields: [goalId], references: [id], onDelete: SetNull)
+  goalId            Int? // målet økten tjener
+  origin            String    @default("legacy") // "legacy" | "ai" | "engine"
+  lightWeek         Boolean   @default(false) // økten ligger i en lett uke
+  expectedLoad      Float? // forventet belastning (samme skala som formkurven)
+  limitNote         String? // hvorfor en grense i motoren endret økten
+
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
   @@index([userId])
+  @@index([goalId])
 }
 
 /// Faktisk gjennomført økt importert fra Garmin

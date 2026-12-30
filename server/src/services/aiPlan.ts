@@ -4,6 +4,10 @@ import { prisma } from "../db.js";
 import { loadConfig } from "../config.js";
 import { computeZones } from "../data/program.js";
 import { qualitySuffix } from "./history.js";
+import { osloDay } from "../lib/dates.js";
+import { dayNum, isoDay, noonUtc, weekdayIdx, WEEKDAY_NO } from "../engine/days.js";
+import { aiKeepSession, aiSessionDay, aiWeekLayout } from "../engine/aiWeeks.js";
+import { DAYS_BY_COUNT } from "./planner.js";
 
 let client: Anthropic | null = null;
 function getClient(): Anthropic {
@@ -14,46 +18,11 @@ function model(): string {
   return loadConfig().anthropic.model || "claude-opus-4-8";
 }
 
-export interface OnboardingAnswers {
-  typicalDistanceKm?: number;
-  typicalPace?: string; // f.eks. "6:30"
-  raceName?: string;
-  raceDate: string; // ISO yyyy-mm-dd
-  raceDistanceKm: number;
-  daysPerWeek: number;
-  maxHr?: number;
-  restHr?: number;
-  other?: string; // fritekst + ev. svar på oppfølgingsspørsmål
-}
-
 const WEEKDAY_OFFSET: Record<string, number> = { Mon: 0, Tue: 1, Wed: 2, Thu: 3, Fri: 4, Sat: 5, Sun: 6 };
-
-// Fornuftige standard-treningsdager ut fra antall økter per uke
-const DAYS_BY_COUNT: Record<number, string[]> = {
-  1: ["Wed"],
-  2: ["Tue", "Sat"],
-  3: ["Tue", "Thu", "Sun"],
-  4: ["Mon", "Tue", "Thu", "Sat"],
-  5: ["Mon", "Tue", "Wed", "Thu", "Sat"],
-  6: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sun"],
-  7: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-};
 
 function utcNoon(d: Date): Date {
   return new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 12));
 }
-function mondayOfWeek(d: Date): Date {
-  const dt = utcNoon(d);
-  const day = dt.getUTCDay();
-  dt.setUTCDate(dt.getUTCDate() + (day === 0 ? -6 : 1 - day));
-  return dt;
-}
-function addDays(base: Date, days: number): Date {
-  const dt = new Date(base);
-  dt.setUTCDate(dt.getUTCDate() + days);
-  return dt;
-}
-
 interface PlanSession {
   slot: number;
   type: "easy" | "quality" | "long" | "race";
@@ -69,13 +38,6 @@ interface PlanWeek {
   phase: number;
   phaseName: string;
   sessions: PlanSession[];
-}
-
-export interface GenerateResult {
-  needMoreInfo?: boolean;
-  questions?: string[];
-  created?: number;
-  summary?: string;
 }
 
 const PLAN_TOOL: Anthropic.Tool = {
@@ -119,73 +81,6 @@ const PLAN_TOOL: Anthropic.Tool = {
   },
 };
 
-const ASK_TOOL: Anthropic.Tool = {
-  name: "ask_clarifying_questions",
-  description: "Still 1-3 korte oppfølgingsspørsmål hvis nødvendig før planen lages.",
-  input_schema: {
-    type: "object",
-    properties: { questions: { type: "array", items: { type: "string" } } },
-    required: ["questions"],
-  },
-};
-
-/** Generer en AI-treningsplan for en bruker. Kan be om mer info (ett ekstra steg). */
-export async function generatePlan(
-  user: User,
-  answers: OnboardingAnswers,
-  force = false
-): Promise<GenerateResult> {
-  const maxHr = answers.maxHr ?? user.maxHr;
-  const restHr = answers.restHr ?? user.restHr;
-  const today = utcNoon(new Date());
-  const race = utcNoon(new Date(answers.raceDate));
-  const weeksUntil = Math.max(1, Math.ceil((race.getTime() - today.getTime()) / (7 * 86400000)));
-  const zoneLines = computeZones(maxHr, restHr)
-    .map((z) => `Sone ${z.zone} (${z.name}): ${z.min}-${z.max} bpm`)
-    .join("\n");
-
-  const prompt = `Lag en individuell, trygg og periodisert løpeplan.
-
-Utøver: ${user.nickname}
-Typisk økt nå: ${answers.typicalDistanceKm ?? "?"} km i ${answers.typicalPace ?? "?"} min/km
-Mål: ${answers.raceName ?? "løp"} på ${answers.raceDistanceKm} km, dato ${answers.raceDate}
-Antall økter per uke: ${answers.daysPerWeek}
-Makspuls ${maxHr}, hvilepuls ${restHr}.
-Antall uker til løpet: ${weeksUntil}
-Annet: ${answers.other ?? "(ingenting)"}
-
-PULSSONER:
-${zoneLines}
-
-Lag nøyaktig ${weeksUntil} uker (week 1..${weeksUntil}), med ${answers.daysPerWeek} økter per uke (slot 1..${answers.daysPerWeek}).
-Bruk en fornuftig periodisering (grunnlag → bygging → spissing → nedtrapping) og legg løpet (type "race") som siste økt i siste uke.
-Hold de fleste øktene rolige (sone 2), introduser fart gradvis, og inkluder målsone/tempo per økt. Vær konservativ og skadeforebyggende.
-${force ? "Du har nok informasjon — lag planen nå." : "Hvis noe avgjørende mangler, kan du stille korte oppfølgingsspørsmål i stedet."}`;
-
-  const resp = await getClient().messages.create({
-    model: model(),
-    max_tokens: 8000,
-    tools: force ? [PLAN_TOOL] : [PLAN_TOOL, ASK_TOOL],
-    tool_choice: force ? { type: "tool", name: "create_training_plan" } : { type: "any" },
-    messages: [{ role: "user", content: prompt }],
-  });
-
-  for (const block of resp.content) {
-    if (block.type === "tool_use" && block.name === "ask_clarifying_questions") {
-      const input = block.input as { questions: string[] };
-      return { needMoreInfo: true, questions: input.questions };
-    }
-    if (block.type === "tool_use" && block.name === "create_training_plan") {
-      const input = block.input as { summary: string; weeks: PlanWeek[] };
-      const created = await persistPlan(user, input.weeks, answers, maxHr, restHr);
-      return { created, summary: input.summary };
-    }
-  }
-  // Fallback: tving fram en plan
-  if (!force) return generatePlan(user, answers, true);
-  return { created: 0, summary: "Klarte ikke å lage en plan." };
-}
-
 const SESSION_TYPES = new Set(["easy", "quality", "long", "race"]);
 
 /**
@@ -211,87 +106,6 @@ function validatePlanWeeks(weeks: unknown): asserts weeks is PlanWeek[] {
       if (typeof s.description !== "string" || !s.description) fail(`Uke ${w.week}: en økt mangler beskrivelse.`);
     }
   }
-}
-
-async function persistPlan(
-  user: User,
-  weeks: PlanWeek[],
-  answers: OnboardingAnswers,
-  maxHr: number,
-  restHr: number
-): Promise<number> {
-  // Valider FØR sletting – og gjør delete+create i én transaksjon, slik at en
-  // feil midt i aldri etterlater brukeren uten plan.
-  validatePlanWeeks(weeks);
-
-  const days = DAYS_BY_COUNT[answers.daysPerWeek] ?? DAYS_BY_COUNT[3];
-  const dayOffsets = days.map((d) => WEEKDAY_OFFSET[d]).sort((a, b) => a - b);
-  const startMonday = mondayOfWeek(new Date());
-  const raceDate = utcNoon(new Date(answers.raceDate));
-  if (Number.isNaN(raceDate.getTime())) {
-    const e = new Error("Ugyldig løpsdato.");
-    e.name = "ValidationError";
-    throw e;
-  }
-
-  const created = await prisma.$transaction(async (tx) => {
-    // Behold fullførte/koblede økter som historikk (som regenerate-flyten gjør) –
-    // en re-onboarding skal ALDRI slette gjennomført trening eller AI-meldingene dens.
-    await tx.plannedSession.deleteMany({
-      where: { userId: user.id, status: { not: "completed" }, workoutId: null },
-    });
-
-    // Ukenummerer nye uker etter beholdt historikk, så visningen ikke kolliderer.
-    const kept = await tx.plannedSession.findMany({
-      where: { userId: user.id },
-      select: { week: true },
-    });
-    const weekOffset = kept.length ? Math.max(...kept.map((k) => k.week)) : 0;
-
-    let count = 0;
-    for (const w of weeks) {
-      for (const s of w.sessions) {
-        const offset = dayOffsets[(s.slot - 1) % dayOffsets.length] ?? (s.slot - 1) * 2;
-        let date = addDays(startMonday, (w.week - 1) * 7 + offset);
-        if (s.type === "race") date = raceDate;
-        await tx.plannedSession.create({
-          data: {
-            userId: user.id,
-            week: w.week + weekOffset,
-            phase: w.phase,
-            phaseName: w.phaseName,
-            type: s.type,
-            slot: s.slot,
-            title: s.title,
-            description: s.description,
-            targetZone: s.targetZone ?? null,
-            targetPaceMinSec: s.paceMinSec ?? null,
-            targetPaceMaxSec: s.paceMaxSec ?? null,
-            plannedDistanceKm: s.distanceKm ?? null,
-            date,
-            status: "planned",
-          },
-        });
-        count++;
-      }
-    }
-    return count;
-  });
-
-  await prisma.user.update({
-    where: { id: user.id },
-    data: {
-      maxHr,
-      restHr,
-      raceName: answers.raceName ?? "Løp",
-      raceDate,
-      trainingDaysJson: JSON.stringify(days),
-      onboardingAnswersJson: JSON.stringify(answers),
-      mustOnboard: false,
-    },
-  });
-
-  return created;
 }
 
 // ============================ REGENERERING AV PROGRAM ============================
@@ -340,25 +154,61 @@ async function formSummary(user: User): Promise<string> {
     .join("\n");
 }
 
+function badInput(msg: string): never {
+  const e = new Error(msg);
+  e.name = "ValidationError";
+  throw e;
+}
+
+/** Brukerens treningsdager som forskyvning fra mandag (0–6), sortert. */
+function userDayOffsets(user: User): number[] {
+  let days: string[] = DAYS_BY_COUNT[3];
+  try {
+    const d = user.trainingDaysJson ? (JSON.parse(user.trainingDaysJson) as unknown) : null;
+    if (Array.isArray(d) && d.length) days = d.map(String);
+  } catch {
+    /* standard */
+  }
+  const offs = days.map((d) => WEEKDAY_OFFSET[d]).filter((n) => n !== undefined).sort((a, b) => a - b);
+  return offs.length ? offs : [1, 3, 6];
+}
+
+/** Ukeoppsettet for en AI-plan: uke 1 er inneværende uke, siste uke er løpsuka. */
+function layoutFor(raceIso: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raceIso) || isoDay(dayNum(raceIso)) !== raceIso) badInput("Ugyldig løpsdato.");
+  const today = osloDay(new Date());
+  if (dayNum(raceIso) < dayNum(today)) badInput("Løpsdatoen må være i dag eller senere.");
+  return aiWeekLayout(today, raceIso);
+}
+
 /** Lag et FORSLAG til ny plan fra i dag til løp (lagrer ingenting). */
 export async function regeneratePlanProposal(user: User, opts: RegenerateOptions): Promise<RegenerateProposal> {
-  const today = utcNoon(new Date());
-  const race = utcNoon(new Date(opts.raceDate));
-  const weeksUntil = Math.max(1, Math.ceil((race.getTime() - today.getTime()) / (7 * 86400000)));
-  const days = user.trainingDaysJson ? (JSON.parse(user.trainingDaysJson) as string[]) : DAYS_BY_COUNT[3];
-  const daysPerWeek = days.length || 3;
+  // Ukene telles fra mandag til mandag, så siste uke alltid er løpsuka (feil 4).
+  const L = layoutFor(opts.raceDate);
+  const weeksUntil = L.weeks;
+  const offsets = userDayOffsets(user);
+  const daysPerWeek = offsets.length;
+  const dayName = (n: number) => WEEKDAY_NO[weekdayIdx(n)];
+  const slots = Array.from({ length: daysPerWeek }, (_, i) => i + 1);
+  const slotDays = slots.map((slot) => `slot ${slot} = ${dayName(L.startMonday + offsets[slot - 1])}`).join(", ");
+  const leftWeek1 = slots.filter((slot) => aiSessionDay(L, offsets, 1, slot) >= L.todayN);
+  const beforeRace = slots.filter((slot) => aiSessionDay(L, offsets, weeksUntil, slot) < L.raceN);
+  const list = (xs: number[]) => (xs.length ? xs.map((x) => `slot ${x}`).join(", ") : "ingen");
   const zoneLines = computeZones(user.maxHr, user.restHr)
     .map((z) => `Sone ${z.zone} (${z.name}): ${z.min}-${z.max} bpm`)
     .join("\n");
   const history = await formSummary(user);
 
-  const prompt = `Bygg om RESTEN av løpeplanen min, fra og med i dag (${today.toISOString().slice(0, 10)}) og fram til løpet. Allerede fullførte økter beholdes som historikk – du planlegger kun tiden som gjenstår.
+  const prompt = `Bygg om RESTEN av løpeplanen min, fra og med i dag (${isoDay(L.todayN)}, ${dayName(L.todayN)}) og fram til løpet. Allerede fullførte økter beholdes som historikk – du planlegger kun tiden som gjenstår.
 
 Utøver: ${user.nickname}
-Oppdatert mål: ${opts.raceName} på ${opts.raceDistanceKm} km, dato ${opts.raceDate}
-Antall økter per uke: ${daysPerWeek}
+Oppdatert mål: ${opts.raceName} på ${opts.raceDistanceKm} km, ${dayName(L.raceN)} ${opts.raceDate}
+Antall økter per uke: ${daysPerWeek} (${slotDays})
 Makspuls ${user.maxHr}, hvilepuls ${user.restHr}.
-Antall uker igjen til løpet: ${weeksUntil}
+
+UKENE: uke 1 er inneværende uke (mandag ${isoDay(L.startMonday)}), og uke ${weeksUntil} er løpsuka.
+- I uke 1 gjenstår bare: ${list(leftWeek1)}. Økter på dager som er passert blir ikke lagret.
+- I uke ${weeksUntil} ligger disse før løpet: ${list(beforeRace)}. Økter på eller etter løpsdagen blir ikke lagret – legg derfor ikke noe viktig der.
 
 PULSSONER:
 ${zoneLines}
@@ -370,17 +220,22 @@ FORM SÅ LANGT (planlagt vs. faktisk):
 (Merk: for intervall-/kvalitetsøkter er snittpulsen for hele økten forventet å ligge under målsonen – pausene trekker den ned. Bruk «drag: …»/«min i sone …» der det finnes.)
 ${history}
 
-Lag nøyaktig ${weeksUntil} uker (week 1..${weeksUntil}) med ${daysPerWeek} økter per uke (slot 1..${daysPerWeek}). Bruk fornuftig periodisering fram mot løpet (bygging → spissing → nedtrapping) og legg løpet (type "race", distanse ${opts.raceDistanceKm} km) som siste økt i siste uke. Hold de fleste øktene rolige (sone 2), vær konservativ og skadeforebyggende, og ta tydelig hensyn til formen min og ønskene over.
+Lag nøyaktig ${weeksUntil} uker (week 1..${weeksUntil}) med ${daysPerWeek} økter per uke (slot 1..${daysPerWeek}). Bruk fornuftig periodisering fram mot løpet (bygging → spissing → nedtrapping) og legg løpet (type "race", distanse ${opts.raceDistanceKm} km) som siste økt i siste uke. Hold de fleste øktene rolige (sone 2), vær konservativ og skadeforebyggende, og ta tydelig hensyn til formen min og ønskene over. Hold beskrivelsene korte (én–to setninger per økt).
 
 I "summary": gi en OVERORDNET oppsummering på norsk av hva som endres sammenlignet med dagens plan, og hvorfor (3-6 korte punkter/setninger).`;
 
   const resp = await getClient().messages.create({
     model: model(),
-    max_tokens: 8000,
+    max_tokens: 16000,
     tools: [PLAN_TOOL],
     tool_choice: { type: "tool", name: "create_training_plan" },
     messages: [{ role: "user", content: prompt }],
   });
+
+  // Kuttes svaret av lengdegrensen, mangler de siste ukene (og løpet). Si fra i stedet for å lagre en halv plan.
+  if (resp.stop_reason === "max_tokens") {
+    throw new Error("Planen ble for lang til å lages i ett svar. Prøv igjen, eller velg en løpsdato som ligger nærmere.");
+  }
 
   for (const block of resp.content) {
     if (block.type === "tool_use" && block.name === "create_training_plan") {
@@ -410,26 +265,25 @@ export async function applyRegeneratedPlan(
   // Valider klient-payloaden FØR noe slettes, og kjør delete+create i én
   // transaksjon – en ødelagt payload skal aldri kunne slette resten av planen.
   validatePlanWeeks(weeks);
-
-  const now = new Date();
-  const todayStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0));
-  const startMonday = mondayOfWeek(now);
-  const raceDate = utcNoon(new Date(opts.raceDate));
-  if (Number.isNaN(raceDate.getTime())) {
-    const e = new Error("Ugyldig løpsdato.");
-    e.name = "ValidationError";
-    throw e;
-  }
-  const days = user.trainingDaysJson ? (JSON.parse(user.trainingDaysJson) as string[]) : DAYS_BY_COUNT[3];
-  const dayOffsets = days
-    .map((d) => WEEKDAY_OFFSET[d])
-    .filter((n) => n !== undefined)
-    .sort((a, b) => a - b);
+  if (!(opts.raceDistanceKm > 0)) badInput("Løpet trenger en distanse.");
+  const L = layoutFor(opts.raceDate);
+  const raceDate = noonUtc(L.raceN);
+  const offsets = userDayOffsets(user);
 
   const { created, removed } = await prisma.$transaction(async (tx) => {
-    // Behold fullførte; fjern fremtidige ikke-fullførte (fra og med i dag)
+    // Målet: endre det nærmeste kommende hovedmålet, eller opprett et nytt.
+    const upcoming = await tx.goal.findFirst({
+      where: { userId: user.id, kind: "date", priority: "main", status: "active", date: { gte: noonUtc(L.todayN) } },
+      orderBy: { date: "asc" },
+    });
+    const goalData = { title: opts.raceName, date: raceDate, distanceKm: opts.raceDistanceKm };
+    const goal = upcoming
+      ? await tx.goal.update({ where: { id: upcoming.id }, data: goalData })
+      : await tx.goal.create({ data: { userId: user.id, kind: "date", priority: "main", status: "active", ...goalData } });
+
+    // Behold fullførte og koblede; fjern kommende ikke-fullførte (fra og med i dag)
     const del = await tx.plannedSession.deleteMany({
-      where: { userId: user.id, status: { not: "completed" }, date: { gte: todayStart } },
+      where: { userId: user.id, status: { not: "completed" }, workoutId: null, date: { gte: noonUtc(L.todayN) } },
     });
 
     // Nye uker nummereres slik at de fortsetter etter beholdt historikk (unngår kollisjon i visning)
@@ -437,16 +291,19 @@ export async function applyRegeneratedPlan(
     const weekOffset = kept.length ? Math.max(...kept.map((k) => k.week)) : 0;
 
     let count = 0;
+    let raceSaved = false;
+    const last = weeks[weeks.length - 1];
     for (const w of weeks) {
       for (const s of w.sessions) {
-        const offset = dayOffsets[(s.slot - 1) % dayOffsets.length] ?? (s.slot - 1) * 2;
-        let date = addDays(startMonday, (w.week - 1) * 7 + offset);
-        if (s.type === "race") date = raceDate;
-        if (s.type !== "race" && date < todayStart) continue; // ikke lag økter i fortiden
+        const isRace = s.type === "race";
+        if (isRace && raceSaved) continue; // løpet lagres én gang, på løpsdagen
+        const dayN = isRace ? L.raceN : aiSessionDay(L, offsets, w.week, s.slot);
+        // Ingen økter før i dag, og ingen på eller etter løpsdagen (feil 4)
+        if (!aiKeepSession(L, dayN, s.type)) continue;
         await tx.plannedSession.create({
           data: {
             userId: user.id,
-            week: w.week + weekOffset,
+            week: (isRace ? L.weeks : w.week) + weekOffset,
             phase: w.phase,
             phaseName: w.phaseName,
             type: s.type,
@@ -456,18 +313,42 @@ export async function applyRegeneratedPlan(
             targetZone: s.targetZone ?? null,
             targetPaceMinSec: s.paceMinSec ?? null,
             targetPaceMaxSec: s.paceMaxSec ?? null,
-            plannedDistanceKm: s.distanceKm ?? null,
-            date,
+            plannedDistanceKm: isRace ? opts.raceDistanceKm : s.distanceKm ?? null,
+            date: noonUtc(dayN),
             status: "planned",
+            goalId: goal.id,
+            origin: "ai",
           },
         });
+        if (isRace) raceSaved = true;
         count++;
       }
+    }
+    // Mangler løpet i forslaget, legges det inn likevel – ellers har målet ingen løpsdag å koble turen til.
+    if (!raceSaved) {
+      await tx.plannedSession.create({
+        data: {
+          userId: user.id,
+          week: L.weeks + weekOffset,
+          phase: last.phase,
+          phaseName: last.phaseName,
+          type: "race",
+          slot: offsets.length,
+          title: `🏁 ${opts.raceName}`,
+          description: `${opts.raceDistanceKm} km. Åpne kontrollert, og øk på slutten.`,
+          plannedDistanceKm: opts.raceDistanceKm,
+          date: raceDate,
+          status: "planned",
+          goalId: goal.id,
+          origin: "ai",
+        },
+      });
+      count++;
     }
     return { created: count, removed: del.count };
   });
 
-  // Oppdater mål + lagre distanse i onboarding-svarene
+  // De gamle feltene på brukeren holdes i takt (eldre kode og eksport leser dem)
   let answers: Record<string, unknown> = {};
   try {
     answers = user.onboardingAnswersJson ? JSON.parse(user.onboardingAnswersJson) : {};

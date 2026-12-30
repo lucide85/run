@@ -17,6 +17,9 @@ import {
   applyRegeneratedPlan,
   type RegenerateOptions,
 } from "../services/aiPlan.js";
+import { maxKmFor } from "../services/planner.js";
+import { fmtKm } from "../engine/plan.js";
+import { dayNum } from "../engine/days.js";
 
 export const aiRouter = Router();
 
@@ -234,7 +237,15 @@ aiRouter.post("/plan/regenerate/apply", ah(async (req, res) => {
 
 // Felter AI-forslag har lov til å endre – speiler tool-skjemaet i services/ai.ts.
 // (Uten denne kunne en innlogget bruker sette vilkårlige felter, inkl. userId/workoutId.)
-const APPLY_ALLOWED_FIELDS = new Set(["description", "title", "date"]);
+const APPLY_ALLOWED_FIELDS = new Set(["description", "title", "date", "plannedDistanceKm", "targetZone", "targetPace"]);
+
+/** «6:20» → 380. Null hvis det ikke er et rimelig tempo per km. */
+function paceToSec(v: string): number | null {
+  const m = v.trim().match(/^(\d{1,2})[:.](\d{2})$/);
+  if (!m) return null;
+  const sec = Number(m[1]) * 60 + Number(m[2]);
+  return sec >= 150 && sec <= 900 ? sec : null;
+}
 
 // Godta og bruk foreslåtte planendringer
 aiRouter.post("/plan/apply", ah(async (req, res) => {
@@ -244,25 +255,60 @@ aiRouter.post("/plan/apply", ah(async (req, res) => {
     return res.status(400).json({ error: "Ugyldig forslag" });
   }
 
+  const notes: string[] = [];
   for (const c of proposal.changes) {
     if (!APPLY_ALLOWED_FIELDS.has(c.field) || typeof c.sessionId !== "number") continue;
+    // Bare kommende, ikke-fullførte økter som tilhører brukeren kan endres
+    const session = await prisma.plannedSession.findFirst({
+      where: { id: c.sessionId, userId: user.id, status: { in: ["planned", "moved"] }, workoutId: null },
+    });
+    if (!session) continue;
     const data: Record<string, unknown> = { aiAdjusted: true };
+    const after = typeof c.after === "string" ? c.after.trim() : c.after;
+
     if (c.field === "date") {
-      const d = parseDate(c.after);
+      const d = parseDate(after);
       if (!d) continue;
       data.date = d;
+    } else if (c.field === "plannedDistanceKm") {
+      // Lagret distanse (det appen viser og måler mot) – ikke bare teksten (feil 6)
+      const km = Number(String(after).replace(",", ".").replace(/\s*km$/i, ""));
+      if (!Number.isFinite(km) || km < 1 || km > 60) continue;
+      let next = Math.round(km * 10) / 10;
+      // 10 %-taket håndheves i kode, også for AI-forslag. Løpsdagen har sin egen distanse.
+      if (session.type !== "race") {
+        const max = await maxKmFor(user, dayNum(session.date.toISOString()));
+        if (next > max) {
+          data.limitNote = `AI foreslo ${fmtKm(next)} km. Kortet ned til ${fmtKm(max)} km: taket er 10 % over lengste tur siste 30 dager.`;
+          notes.push(`«${session.title}»: ${fmtKm(next)} km ble kortet ned til ${fmtKm(max)} km (10 %-taket).`);
+          next = max;
+        }
+      }
+      data.plannedDistanceKm = next;
+      if (session.expectedLoad != null && session.plannedDistanceKm) {
+        data.expectedLoad = Math.round(((session.expectedLoad * next) / session.plannedDistanceKm) * 10) / 10;
+      }
+    } else if (c.field === "targetPace") {
+      const parts = String(after).replace(/\s*(min)?\/km/gi, "").split(/\s*[-–]\s*/);
+      const a = paceToSec(parts[0] ?? "");
+      const b = paceToSec(parts[1] ?? parts[0] ?? "");
+      if (a == null || b == null) continue;
+      data.targetPaceMinSec = Math.min(a, b);
+      data.targetPaceMaxSec = Math.max(a, b);
+    } else if (c.field === "targetZone") {
+      if (typeof after !== "string" || !after || after.length > 40) continue;
+      data.targetZone = after;
     } else {
-      if (typeof c.after !== "string") continue;
-      data[c.field] = c.after;
+      if (typeof after !== "string" || !after) continue;
+      data[c.field] = after;
     }
-    // Bare oppdater økter som tilhører brukeren
-    await prisma.plannedSession.updateMany({ where: { id: c.sessionId, userId: user.id }, data });
+    await prisma.plannedSession.update({ where: { id: session.id }, data });
   }
 
   const change = await prisma.planChange.create({
     data: { userId: user.id, summary: String(proposal.evaluation ?? ""), diffJson: JSON.stringify(proposal.changes), accepted: true },
   });
-  res.json({ ok: true, change });
+  res.json({ ok: true, change, notes });
 }));
 
 // Historikk over planendringer

@@ -110,12 +110,27 @@ export default function Dashboard() {
     .filter((s) => new Date(s.date) >= new Date(new Date().toDateString()))
     .slice(0, 4);
 
-  const completed = sessions.filter((s) => s.status === "completed").length;
-  const total = sessions.length;
+  // Gjennomføring: planlagte økter de siste fire ukene (til og med i dag) som er fullført.
+  // Planen ruller videre uten sluttdato, så «av alle økter» gir ikke lenger mening.
+  const endOfToday = new Date(new Date().toDateString()).getTime() + 86400000;
+  const due = sessions.filter((s) => {
+    const t = new Date(s.date).getTime();
+    return t < endOfToday && t >= endOfToday - 28 * 86400000;
+  });
+  const completed = due.filter((s) => s.status === "completed").length;
+  const total = due.length;
   const last7 = workouts.filter((w) => new Date(w.startTime).getTime() > Date.now() - 7 * 86400000);
   const weeklyKm = last7.reduce((sum, w) => sum + (w.distanceKm ?? 0), 0);
 
-  const weekSessions = sessions.filter((s) => isoWeek(new Date(s.date)) === thisWeek);
+  // «Denne uka» = mandag–søndag i inneværende uke. (Før ble bare ukenummeret
+  // sammenlignet, så uke 1 i fjor og uke 1 i år havnet i samme bunke.)
+  const now = new Date();
+  const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7));
+  const nextMonday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 7);
+  const weekSessions = sessions.filter((s) => {
+    const t = new Date(s.date).getTime();
+    return t >= monday.getTime() && t < nextMonday.getTime();
+  });
   const weekDone = weekSessions.filter((s) => s.status === "completed").length;
   const weekTotal = weekSessions.length;
 
@@ -130,7 +145,9 @@ export default function Dashboard() {
     .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
   const next = upcoming[0];
-  const raceDays = settings.race.date ? daysUntil(settings.race.date) : null;
+  // Nedtelling bare til et mål som ligger foran oss – aldri under null.
+  const focus = settings.focus ?? null;
+  const raceDays = focus?.daysLeft ?? (settings.race.date ? Math.max(0, daysUntil(settings.race.date)) : null);
   const prediction = fitness?.prediction?.current ?? null;
   const forecastFor = (sessionId: number) =>
     weather?.sessions?.find((x) => x.sessionId === sessionId)?.forecast ?? null;
@@ -169,12 +186,26 @@ export default function Dashboard() {
             {raceDays != null ? (
               <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginTop: 14 }}>
                 <span className="tnum" style={{ fontSize: 58, fontWeight: 800, lineHeight: 0.9, letterSpacing: -2 }}>
-                  {raceDays}
+                  {raceDays === 0 ? "I dag" : raceDays}
                 </span>
-                <span style={{ fontSize: 15, fontWeight: 600, color: "rgba(255,255,255,0.65)" }}>dager igjen</span>
+                {raceDays > 0 && (
+                  <span style={{ fontSize: 15, fontWeight: 600, color: "rgba(255,255,255,0.65)" }}>
+                    {raceDays === 1 ? "dag igjen" : "dager igjen"}
+                  </span>
+                )}
+              </div>
+            ) : focus?.blockWeek ? (
+              <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginTop: 14 }}>
+                <span className="tnum" style={{ fontSize: 58, fontWeight: 800, lineHeight: 0.9, letterSpacing: -2 }}>
+                  {focus.blockWeek}
+                  <span style={{ fontSize: 26, color: "rgba(255,255,255,0.5)", letterSpacing: 0 }}>/4</span>
+                </span>
+                <span style={{ fontSize: 15, fontWeight: 600, color: "rgba(255,255,255,0.65)" }}>
+                  {focus.lightWeek ? "lett uke – kroppen henter seg inn" : "uke i blokka – tre som bygger, én lettere"}
+                </span>
               </div>
             ) : (
-              <div style={{ marginTop: 14, color: "rgba(255,255,255,0.65)" }}>Sett løpsdato i Innstillinger</div>
+              <div style={{ marginTop: 14, color: "rgba(255,255,255,0.65)" }}>Ingen dato – planen ruller videre uke for uke</div>
             )}
             {settings.race.date && (
               <div style={{ fontSize: 13, color: "rgba(255,255,255,0.55)", marginTop: 8 }}>
@@ -194,10 +225,12 @@ export default function Dashboard() {
             <Ring pct={total ? completed / total : 0} size={140} stroke={13} color="var(--primary-300)" track="rgba(255,255,255,0.12)">
               <div style={{ color: "#fff" }}>
                 <div className="tnum" style={{ fontSize: 26, fontWeight: 800 }}>
-                  {completed}
-                  <span style={{ fontSize: 16, color: "rgba(255,255,255,0.5)" }}>/{total}</span>
+                  {total ? completed : "–"}
+                  {total > 0 && <span style={{ fontSize: 16, color: "rgba(255,255,255,0.5)" }}>/{total}</span>}
                 </div>
-                <div style={{ fontSize: 11, color: "rgba(255,255,255,0.55)", fontWeight: 600 }}>økter fullført</div>
+                <div style={{ fontSize: 11, color: "rgba(255,255,255,0.55)", fontWeight: 600 }}>
+                  {total ? "fullført siste 4 uker" : "ingen økter siste 4 uker"}
+                </div>
               </div>
             </Ring>
           </div>
@@ -258,11 +291,8 @@ export default function Dashboard() {
             <i className="fa-solid fa-circle-check" />
           </div>
           <div className="label">Fullførte økter</div>
-          <div className="val tnum">
-            {completed}
-            <small> / {total}</small>
-          </div>
-          <div className="foot">hele programmet</div>
+          <div className="val tnum">{sessions.filter((s) => s.status === "completed").length}</div>
+          <div className="foot">siden du startet</div>
         </div>
         <div className="stat fadein">
           <div className="ico" style={{ background: "var(--t-langtur-bg)", color: "var(--t-langtur)" }}>

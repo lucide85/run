@@ -53,6 +53,7 @@
   --t-kvalitet:     #E59B2E;  --t-kvalitet-bg: #FBEBD5;   /* quality */
   --t-langtur:      #7A52CC;  --t-langtur-bg:  #EAE3F8;   /* long run */
   --t-lop:          #D7263D;  --t-lop-bg:      #FBE0E4;   /* race */
+  --t-test:         #3F4A5A;  --t-test-bg:     #E4E8ED;   /* test */
   --t-fullfort:     #0E8540;  --t-fullfort-bg: #DCF1E5;   /* done */
 
   /* Zone scale (Karvonen S1–S5) */
@@ -245,6 +246,8 @@ a { color: var(--fg-link); text-decoration: none; }
 .chip-langtur .dot{ background: var(--t-langtur); }
 .chip-lop      { background: var(--t-lop-bg);      color: #9c1a2a; }
 .chip-lop .dot { background: var(--t-lop); }
+.chip-test     { background: var(--t-test-bg);     color: #2b3440; }
+.chip-test .dot{ background: var(--t-test); }
 .chip-fullfort { background: var(--t-fullfort-bg); color: #075C2A; }
 .chip-fullfort .dot{ background: var(--t-fullfort); }
 .chip-plan     { background: var(--grey-100); color: var(--fg-secondary); }

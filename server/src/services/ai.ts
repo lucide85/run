@@ -9,6 +9,7 @@ import {
   workSummary,
   zoneSecondsFromStreams,
 } from "./intervals.js";
+import { coachFocus } from "./goals.js";
 
 let client: Anthropic | null = null;
 function getClient(): Anthropic {
@@ -24,21 +25,19 @@ function model(): string {
 }
 
 // Brukerspesifikk, men stabil kontekst (caches mellom kall via prompt caching).
-function coachContext(user: User): string {
+// `focus` er én setning om hva brukeren trener mot NÅ (styrende mål) – ikke et
+// løp som er ferdig (feil 8).
+function coachContext(user: User, focus: string): string {
   const zoneLines = computeZones(user.maxHr, user.restHr)
     .map((z) => `Sone ${z.zone} (${z.name}): ${z.min}-${z.max} bpm`)
     .join("\n");
-  const race = user.raceDate
-    ? `${user.raceName ?? "et løp"} den ${user.raceDate.toISOString().slice(0, 10)}`
-    : "et kommende løp (dato ikke satt)";
-
-  return `Du er en erfaren, vennlig løpetrener for ${user.nickname}, som trener mot ${race}.
+  return `Du er en erfaren, vennlig løpetrener for ${user.nickname}, som ${focus}.
 Makspuls ${user.maxHr}, hvilepuls ${user.restHr} (Karvonen).
 
 PULSSONER:
 ${zoneLines}
 
-Viktige prinsipper: rolige økter SKAL være rolige (sone 2) – den vanligste feilen er å løpe lette dager for hardt. Pulsdrift utover langturer og i varme er normalt. Styr etter puls, ikke klokke, når det er varmt eller tungt. Bygg formen gradvis og kom skadefri til start. Svar på norsk, konkret og oppmuntrende.`;
+Viktige prinsipper: rolige økter SKAL være rolige (sone 2) – den vanligste feilen er å løpe lette dager for hardt. Pulsdrift utover langturer og i varme er normalt. Styr etter puls, ikke klokke, når det er varmt eller tungt. Bygg formen gradvis og unngå skader. Planen lages av appen med faste grenser (ingen tur mer enn 10 % lengre enn den lengste siste 30 dager, en lettere uke minst hver fjerde uke, aldri to harde dager på rad) – foreslå aldri noe som bryter dem. Svar på norsk, konkret og oppmuntrende.`;
 }
 
 const ROLE_TAG: Record<string, string> = {
@@ -142,10 +141,10 @@ function plannedContext(p: PlannedSession | null): string {
   return `Planlagt økt (uke ${p.week}, fase ${p.phase} – ${p.phaseName}): ${p.title}\n${p.description}\nMålsone: ${p.targetZone ?? "?"}`;
 }
 
-const systemBlocks = (user: User) => [
+const systemBlocks = async (user: User) => [
   {
     type: "text" as const,
-    text: coachContext(user),
+    text: coachContext(user, await coachFocus(user.id)),
     cache_control: { type: "ephemeral" as const },
   },
 ];
@@ -176,7 +175,7 @@ SVARET DITT (markdown, norsk):
   const resp = await getClient().messages.create({
     model: model(),
     max_tokens: 900,
-    system: systemBlocks(user),
+    system: await systemBlocks(user),
     messages: [{ role: "user", content: userText }],
   });
   return textOf(resp);
@@ -208,7 +207,7 @@ ${intervalGuidance(planned, workout)}`;
   const resp = await getClient().messages.create({
     model: model(),
     max_tokens: 900,
-    system: systemBlocks(user),
+    system: await systemBlocks(user),
     messages,
   });
   return textOf(resp);
@@ -254,7 +253,7 @@ Brukeren kan stille spørsmål om hvordan økten bør gjennomføres (terreng, l�
   const resp = await getClient().messages.create({
     model: model(),
     max_tokens: 800,
-    system: systemBlocks(user),
+    system: await systemBlocks(user),
     messages,
   });
   return textOf(resp);
@@ -313,7 +312,7 @@ ${
     ? `- Dette er en ENKEL økt. Hold deg kort og lettlest: 1 kort innledning + 3–5 punkter om hva økten gir deg og hvordan den skal kjennes (rolig = rolig!). Ikke overforklar.`
     : `- Dette er en mer SAMMENSATT økt (kvalitet/intervall e.l.). Forklar grundigere, gjerne med en liten tabell "del av økten → hovedeffekt", en kort "Samlet effekt"-liste, og noen "Når og hvordan"-punkter. Hold det ryddig og motiverende.`
 }
-- Få tydelig fram hva treningseffekten er og hvorfor den passer for en som bygger seg opp mot 10 km – uten unødig fagsjargong (forklar korte begreper hvis du bruker dem).
+- Få tydelig fram hva treningseffekten er og hvorfor den passer for målet mitt akkurat nå – uten unødig fagsjargong (forklar korte begreper hvis du bruker dem).
 - Nevn målsonen i bpm${paceRange ? " og forventet tempo" : ""} et naturlig sted, med de EKSAKTE tallene over.
 - AVSLUTT med en LITEN egen del med overskrift "### ⌚ Slik setter du opp klokka" – maks 2–4 korte punkter (pulsvarsel/sonealarm, datafelt, og for intervalløkter et raskt ord om intervall-/treningsøkt-funksjonen). Dette skal være en liten hale til slutt, ikke hoveddelen.
 - ${isSimple ? "Maks ~180 ord totalt." : "Maks ~320 ord totalt."} Ingen meta-kommentarer om at du er en AI.`;
@@ -321,18 +320,24 @@ ${
   const resp = await getClient().messages.create({
     model: model(),
     max_tokens: 1300,
-    system: systemBlocks(user),
+    system: await systemBlocks(user),
     messages: [{ role: "user", content: userText }],
   });
   return textOf(resp);
 }
+
+const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, "0")}`;
 
 export interface PlanAdjustmentProposal {
   /** Markdown: formvurdering (foran/på sporet/bak forventet) + generell begrunnelse for endringene. */
   evaluation: string;
   changes: {
     sessionId: number;
-    field: "description" | "title" | "date";
+    /**
+     * plannedDistanceKm: km som tall («7.5»). targetZone: f.eks. «Sone 2».
+     * targetPace: måltempo per km som «6:20-6:50».
+     */
+    field: "description" | "title" | "date" | "plannedDistanceKm" | "targetZone" | "targetPace";
     before: string;
     after: string;
     /** Kort, konkret hva som endres i denne økten. */
@@ -355,7 +360,8 @@ export async function proposePlanAdjustment(
     .map(
       (s) =>
         `#${s.id} (uke ${s.week}, ${s.date.toISOString().slice(0, 10)}, ${s.type}): ${s.title} — ${s.description}` +
-        `${s.targetZone ? ` [mål: ${s.targetZone}]` : ""}${s.plannedDistanceKm ? ` [${s.plannedDistanceKm} km]` : ""}`
+        `${s.targetZone ? ` [mål: ${s.targetZone}]` : ""}${s.plannedDistanceKm ? ` [${s.plannedDistanceKm} km]` : ""}` +
+        `${s.targetPaceMinSec && s.targetPaceMaxSec ? ` [tempo: ${mmss(s.targetPaceMinSec)}-${mmss(s.targetPaceMaxSec)}/km]` : ""}`
     )
     .join("\n");
 
@@ -376,7 +382,12 @@ export async function proposePlanAdjustment(
             type: "object",
             properties: {
               sessionId: { type: "number" },
-              field: { type: "string", enum: ["description", "title", "date"] },
+              field: {
+                type: "string",
+                enum: ["description", "title", "date", "plannedDistanceKm", "targetZone", "targetPace"],
+                description:
+                  "Hvilket felt som endres. plannedDistanceKm: km som tall, f.eks. «7.5». targetZone: f.eks. «Sone 2». targetPace: måltempo per km som «6:20-6:50». date: ÅÅÅÅ-MM-DD.",
+              },
               before: { type: "string" },
               after: { type: "string" },
               change: {
@@ -397,7 +408,7 @@ export async function proposePlanAdjustment(
   const resp = await getClient().messages.create({
     model: model(),
     max_tokens: 2000,
-    system: systemBlocks(user),
+    system: await systemBlocks(user),
     tools: [tool],
     tool_choice: { type: "tool", name: "propose_plan_changes" },
     messages: [
@@ -411,6 +422,7 @@ GJØR SLIK:
 2) Skriv en kort, ærlig vurdering i "evaluation": ligger formen min foran, på sporet eller bak det forventede – og hvorfor? Gi så en generell begrunnelse for om planen bør endres, og i så fall hvordan (overordnet).
 3) Foreslå konkrete endringer KUN der det gir tydelig mening (juster tempo/distanse hvis jeg ligger foran/bak, flytt eller endre en økt hvis jeg har hoppet over flere). Vær konservativ og skadeforebyggende. Hvis alt ser bra ut, returner en tom changes-liste – men gi ALLTID en evaluation.
 4) For hver endring: sett "change" til en kort, konkret beskrivelse av hva som endres, og "reason" til hvorfor.
+5) Endrer du distanse, tempo eller sone, MÅ du bruke feltene plannedDistanceKm, targetPace eller targetZone – det er de tallene appen viser og måler mot. Står tallet også i tittelen eller beskrivelsen, legger du til en egen endring for den teksten. Appen korter selv ned en distanse som går over 10 %-taket.
 
 KOMMENDE ØKTER:
 ${upcomingText || "(ingen kommende økter)"}

@@ -28,3 +28,8 @@ export function osloDayKeyMs(d: Date): number {
   const { y, m, day } = osloParts(d);
   return Date.UTC(y, m - 1, day);
 }
+
+/** «YYYY-MM-DD» for den norske kalenderdagen tidspunktet faller på. */
+export function osloDay(d: Date): string {
+  return osloFmt.format(d);
+}

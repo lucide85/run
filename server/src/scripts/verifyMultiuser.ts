@@ -1,6 +1,6 @@
 import { prisma } from "../db.js";
 import { ensureAdminAndBackfill, createUser, getUserByEmail } from "../services/users.js";
-import { generatePlan } from "../services/aiPlan.js";
+import { onboardUser } from "../services/planner.js";
 
 async function main() {
   const admin = await ensureAdminAndBackfill();
@@ -19,24 +19,20 @@ async function main() {
   console.log(`\nOpprettet bruker: ${kari.email} / kallenavn "${kari.nickname}" / passord: ${created.password}`);
   console.log(`mustOnboard: ${kari.mustOnboard}`);
 
-  // Generer AI-plan for Kari
-  console.log("\nGenererer AI-plan for Kari (10 km om ~12 uker, 3 dager/uke)…");
-  const result = await generatePlan(kari, {
+  // Lag plan for Kari med planmotoren (løpsdatoen er bare testdata)
+  const raceDate = new Date(Date.now() + 84 * 86_400_000).toISOString().slice(0, 10);
+  console.log(`\nLager plan for Kari (10 km ${raceDate}, 3 dager/uke)…`);
+  const result = await onboardUser(kari, {
     typicalDistanceKm: 4,
     typicalPace: "6:45",
     raceName: "Testløpet",
-    raceDate: "2026-08-30",
+    raceDate,
     raceDistanceKm: 10,
     daysPerWeek: 3,
     maxHr: 188,
     restHr: 52,
     other: "Litt vond i venstre kne av og til.",
-  }, true);
-
-  if (result.needMoreInfo) {
-    console.log("AI ba om mer info:", result.questions);
-    return;
-  }
+  });
   console.log(`Plan laget: ${result.created} økter. Sammendrag: ${result.summary}`);
 
   // Kontroller isolasjon

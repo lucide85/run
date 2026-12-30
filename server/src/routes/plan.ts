@@ -4,6 +4,7 @@ import { PROGRAM, PHASE_GOALS, HR_ZONES } from "../data/program.js";
 import { currentUserId } from "../auth.js";
 import { ah, parseDate } from "../lib/http.js";
 import { osloNoon } from "../lib/dates.js";
+import { markGoalDoneBySession } from "../services/goals.js";
 
 export const planRouter = Router();
 
@@ -121,5 +122,7 @@ planRouter.patch("/sessions/:id/link", ah(async (req, res) => {
       include: { workout: true },
     });
   });
+  // Er dette løpsdagen (eller et delmål), er målet nådd
+  await markGoalDoneBySession(id, workout.startTime);
   res.json(updated);
 }));

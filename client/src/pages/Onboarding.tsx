@@ -25,8 +25,8 @@ export default function Onboarding({ nickname, onDone }: { nickname: string; onD
       typicalDistanceKm: parseFloat(typicalDistanceKm) || undefined,
       typicalPace: typicalPace || undefined,
       raceName: raceName || undefined,
-      raceDate,
-      raceDistanceKm: parseFloat(raceDistanceKm) || 10,
+      raceDate: raceDate || undefined,
+      raceDistanceKm: raceDate ? parseFloat(raceDistanceKm.replace(",", ".")) || 10 : undefined,
       daysPerWeek: parseInt(daysPerWeek) || 3,
       maxHr: parseInt(maxHr) || undefined,
       restHr: parseInt(restHr) || undefined,
@@ -36,10 +36,6 @@ export default function Onboarding({ nickname, onDone }: { nickname: string; onD
 
   async function submit(force: boolean, extraOther?: string) {
     setError("");
-    if (!raceDate) {
-      setError("Velg en løpsdato.");
-      return;
-    }
     setBusy(true);
     try {
       const result = await api.generatePlan(buildAnswers(extraOther), force);
@@ -96,7 +92,7 @@ export default function Onboarding({ nickname, onDone }: { nickname: string; onD
         <div className="mb-6 text-center">
           <div className="text-4xl">🏃</div>
           <h1 className="mt-2 text-xl font-bold text-slate-800">Velkommen, {nickname}!</h1>
-          <p className="text-sm text-slate-400">AI-treneren lager en plan tilpasset deg. Svar på noen spørsmål:</p>
+          <p className="text-sm text-slate-400">Appen lager en plan tilpasset deg. Svar på noen spørsmål:</p>
         </div>
 
         <div className="space-y-4">
@@ -118,7 +114,7 @@ export default function Onboarding({ nickname, onDone }: { nickname: string; onD
 
           <div className="grid grid-cols-2 gap-3">
             <label className="block">
-              <span className="text-sm text-slate-600">Løpsdato</span>
+              <span className="text-sm text-slate-600">Løpsdato (valgfritt)</span>
               <input type="date" value={raceDate} onChange={(e) => setRaceDate(e.target.value)} className={field} />
             </label>
             <label className="block">
@@ -147,10 +143,14 @@ export default function Onboarding({ nickname, onDone }: { nickname: string; onD
             <textarea value={other} onChange={(e) => setOther(e.target.value)} rows={3} className={field} />
           </label>
 
+          <p className="text-xs text-slate-400">
+            Har du ikke et løp i sikte? La løpsdatoen stå tom. Da trener du for å bli en bedre løper, og kan legge til et mål senere.
+          </p>
+
           {error && <p className="text-sm text-rose-500">{error}</p>}
 
           <Button onClick={() => submit(false)} disabled={busy} className="w-full">
-            {busy ? "AI lager planen din…" : "✨ Lag treningsplanen min"}
+            {busy ? "Lager planen din…" : "✨ Lag treningsplanen min"}
           </Button>
         </div>
       </div>

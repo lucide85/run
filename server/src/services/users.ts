@@ -11,6 +11,11 @@ export async function ensureAdminAndBackfill(): Promise<User> {
   const nickname = cfg.auth.nickname || "Assi";
   const passwordHash = bcrypt.hashSync(cfg.auth.password, 10);
 
+  // Et løp fra config tas bare med hvis datoen ligger foran oss – et passert
+  // løp skal ikke bli målet til en ny installasjon.
+  const cfgRace = cfg.race?.date ? new Date(cfg.race.date) : null;
+  const raceAhead = cfgRace && !Number.isNaN(cfgRace.getTime()) && cfgRace.getTime() > Date.now() ? cfgRace : null;
+
   let admin = await prisma.user.findUnique({ where: { email } });
   if (!admin) {
     admin = await prisma.user.create({
@@ -19,11 +24,11 @@ export async function ensureAdminAndBackfill(): Promise<User> {
         nickname,
         passwordHash,
         role: "admin",
-        mustOnboard: false, // admin har allerede det seedede programmet
+        mustOnboard: false, // admin starter rett på planmotorens plan
         maxHr: cfg.training.maxHr,
         restHr: cfg.training.restHr,
-        raceName: cfg.race.name,
-        raceDate: cfg.race.date ? new Date(cfg.race.date) : null,
+        raceName: raceAhead ? cfg.race.name : null,
+        raceDate: raceAhead,
         trainingDaysJson: JSON.stringify(cfg.training.days),
         garminEmail: cfg.garmin?.email || null,
         garminPasswordEnc: cfg.garmin?.password ? encrypt(cfg.garmin.password) : null,
