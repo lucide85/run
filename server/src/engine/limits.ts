@@ -129,14 +129,20 @@ export function checkHardDays(plan: EnginePlan, history: EngineRun[]): Violation
 
 /**
  * Regel 2: i hvert vindu på fire uker er minst én lett – og en lett uke er
- * faktisk lettere (≤ 90 % av forrige normale uke, løpsdagen holdt utenfor).
+ * faktisk lettere: ≤ 90 % av den største normale uka blant de tre ukene før.
+ * (Den siste normale uka alene sier for lite – den kan være kortet ned fordi
+ * en langtur måtte vike for et delmål dagen etter.) Løpsdagen og delmål er
+ * brukerens egne, faste valg og telles ikke med i den lette uka.
  */
 export function checkLightWeeks(weeks: EngineWeek[], weeksSinceLightBefore = 0): Violation[] {
   const out: Violation[] = [];
   let run = weeksSinceLightBefore;
-  let prevNormalKm: number | null = null;
+  // Normale uker så langt: [ukeindeks, km]. Første uke kan være påbegynt og brukes ikke.
+  const normal: [number, number][] = [];
   weeks.forEach((w, i) => {
-    const km = w.sessions.filter((s) => s.type !== "race").reduce((a, s) => a + s.distanceKm, 0);
+    const km = w.sessions.filter((s) => s.type !== "race" && !(w.light && s.fixed)).reduce((a, s) => a + s.distanceKm, 0);
+    const recent = normal.filter(([j]) => j >= i - 3).map(([, k]) => k);
+    const prevNormalKm = recent.length ? Math.max(...recent) : null;
     if (w.light) {
       run = 0;
       // Første uke kan være påbegynt (færre økter) – da sier ikke summen noe.
@@ -146,7 +152,7 @@ export function checkLightWeeks(weeks: EngineWeek[], weeksSinceLightBefore = 0):
     } else {
       run++;
       if (run > 3) out.push({ rule: "lett-uke", date: w.monday, message: `${run} uker på rad uten lett uke` });
-      if (i > 0) prevNormalKm = km;
+      if (i > 0) normal.push([i, km]);
     }
   });
   return out;

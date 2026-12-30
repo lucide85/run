@@ -309,6 +309,59 @@ test("delmål: blir en hard økt på datoen, uten nedtrapping", () => {
   assertLimits(p, input, "delmål");
 });
 
+test("delmål: kommer i stedet for ukas harde økt, ikke i tillegg", () => {
+  // Tilfellet som ga en uke på 32–35 km: delmål på en lørdag, to uker etter hovedmålet.
+  const today = "2026-12-30";
+  const main = dateGoal(2, "2027-05-08", 10, { title: "Vårløpet" });
+  const side = dateGoal(3, "2027-05-22", 10, { priority: "secondary", title: "Mailøpet" });
+  const history = steadyHistory(today, 6, 10);
+  const { plan: p, input } = plan({ today, weeks: 26, goals: [DEFAULT, main, side], history });
+  const { plan: base } = plan({ today, weeks: 26, goals: [DEFAULT, main], history });
+  const wk = p.weeks.find((w) => w.monday === "2027-05-17")!;
+  const before = base.weeks.find((w) => w.monday === "2027-05-17")!;
+  assert.ok(wk.km <= before.km, `uka med delmålet er ${wk.km} km, uten er den ${before.km} km`);
+  assert.equal(wk.sessions.length, 3, "like mange turer som ellers");
+  assert.deepEqual(
+    wk.sessions.map((s) => s.type),
+    ["easy", "test", "easy"]
+  );
+  assert.equal(wk.sessions.filter((s) => s.hard).length, 1, "delmålet er ukas eneste harde økt");
+  // Ukene etterpå er ikke påvirket: langturen fortsetter der den var
+  const after = p.weeks.find((w) => w.monday === "2027-05-31")!;
+  assert.equal(after.km, base.weeks.find((w) => w.monday === "2027-05-31")!.km);
+  assertLimits(p, input, "delmål etter hovedmål");
+});
+
+test("delmål: uka blir aldri større enn den ville vært – uansett dag, fase og treningsdager", () => {
+  const today = "2027-01-04";
+  const history = steadyHistory(today, 6, 10);
+  const main = dateGoal(2, "2027-04-17", 10);
+  const raceN = dayNum(main.date!);
+  for (const trainingDays of [TUE_THU_SUN, ["Mon", "Wed", "Fri", "Sun"], ["Tue", "Sat"], ["Mon", "Tue", "Thu", "Sat", "Sun"]]) {
+    for (const evKm of [5, 10]) {
+      const { plan: base } = plan({ today, weeks: 22, trainingDays, goals: [DEFAULT, main], history });
+      // Annenhver dag fra februar til mai dekker alle ukedager og alle faser
+      for (let d = dayNum("2027-02-01"); d <= dayNum("2027-05-30"); d += 2) {
+        if (Math.abs(d - raceN) <= 1) continue; // side om side med løpsdagen er brukerens eget valg
+        const side = dateGoal(3, isoDay(d), evKm, { priority: "secondary", title: "Delmål" });
+        const { plan: p, input } = plan({ today, weeks: 22, trainingDays, goals: [DEFAULT, main, side], history });
+        const label = `${trainingDays.join("/")} ${evKm} km ${side.date}`;
+        const wk = p.weeks.find((w) => w.monday === isoDay(mondayOf(d)))!;
+        const was = base.weeks.find((w) => w.monday === wk.monday)!;
+        assert.ok(wk.sessions.some((s) => s.goalId === 3 && s.type === "test" && s.date === side.date), `${label}: delmålet mangler`);
+        assert.ok(!wk.sessions.some((s) => s.type === "quality" || (s.type === "test" && s.goalId !== 3)), `${label}: annen hard økt i samme uke`);
+        assert.ok(wk.sessions.length <= was.sessions.length + 1, `${label}: ${wk.sessions.length} turer mot ${was.sessions.length}`);
+        // Vanlige uker: innenfor det uka ville vært (2 km slingring for avrunding og 10 %-taket).
+        // Lette uker, nedtrapping og restitusjon er allerede på et minimum; der kan delmålet legge litt på.
+        const soft = wk.light || was.sessions.some((s) => s.phaseKey === "taper" || s.phaseKey === "recovery");
+        const room = soft ? evKm : 2;
+        assert.ok(wk.km <= was.km + room + 1e-9, `${label}: ${wk.km} km mot ${was.km} km uten delmålet`);
+        assertLimits(p, input, label);
+      }
+    }
+  }
+});
+
 test("to hovedmål tett på hverandre gir beskjed om å velge", () => {
   const { plan: p } = plan({ today: "2027-01-04", weeks: 24, goals: [DEFAULT, dateGoal(2, "2027-05-02"), dateGoal(3, "2027-05-16")], history: steadyHistory("2027-01-04", 6, 8) });
   assert.ok(p.warnings.some((w) => w.includes("ligger tett")), p.warnings.join(" | "));

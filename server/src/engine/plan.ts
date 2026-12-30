@@ -356,17 +356,86 @@ export function generatePlan(input: EngineInput): EnginePlan {
       : Math.max(DEFAULT_LONG_CAP_KM, Math.min(25, longest90), distGoal?.distanceKm ?? 0);
 
     const ready = level >= 5 && (w >= 2 || runs30 >= 4);
+    // Delmål i uka: det ER ukas harde økt. Det kommer i stedet for annen trening,
+    // ikke i tillegg – ellers får uka en ekstra hard tur og langt flere kilometer enn planlagt.
+    const eventNs = [...eventDays.keys()].filter((n) => n >= mon && n <= sun && n >= startN);
+    const eventWeek = eventNs.length > 0;
+    const eventKm = eventNs.reduce((a, n) => a + (eventDays.get(n)!.distanceKm || 5), 0);
+    const eventOnTrainingDay = eventNs.some((n) => dayNs.includes(n));
+    const eventTitle = eventWeek ? eventDays.get(eventNs[0])!.title : "";
     // Faller en test i denne (lette) uka? Da kortes langturen mer, så uka fortsatt er lett.
     const qIdx = roles.indexOf("quality");
     const qDay = qIdx >= 0 ? dayNs[qIdx] : null;
     const testWeek =
-      light && ready && qDay !== null && qDay >= startN && keyAt(qDay) === "default" && qDay - lastTestN >= (timeGoal ? 21 : 49);
+      light && ready && !eventWeek && qDay !== null && qDay >= startN && keyAt(qDay) === "default" && qDay - lastTestN >= (timeGoal ? 21 : 49);
 
     let longKm: number;
-    if (light) longKm = Math.max(MIN_RUN_KM, floor05(level * (testWeek ? 0.5 : 0.75)));
+    // Et delmål i en lett uke er en hard økt, akkurat som en test: langturen kortes like mye.
+    if (light) longKm = Math.max(MIN_RUN_KM, floor05(level * (testWeek || eventWeek ? 0.5 : 0.75)));
     else longKm = niceStep(level < cap ? Math.min(cap, level * GROW_LIMIT) : cap, level);
     const easyKm = easyFrom(longKm);
     const qualityKm = light ? round05(clamp(0.7 * level, 4, 10) * 0.8) : qualityFrom(longKm);
+
+    // Ukeplan når uka har et delmål (og ellers er en vanlig uke): uka får aldri flere kilometer
+    // enn den ville hatt uten delmålet. Kvalitetsøkten blir en rolig tur. Ligger delmålet på en
+    // dag du ellers ikke trener, faller den turen bort så lenge uka fortsatt blir stor nok.
+    // Er uka likevel for stor, kortes langturen, og til slutt de rolige turene.
+    const evPlan = new Map<number, { km: number; rest?: boolean; note?: string }>();
+    const ordinaryKey = (k: PhaseKey) => k === "default" || k === "build" || k === "sharpen";
+    if (eventWeek && keys.every(ordinaryKey)) {
+      const because = `«${eventTitle}» er ukas harde økt.`;
+      let budget = 0;
+      let seen = 0;
+      const items: { n: number; role: Role; km: number; locked: boolean }[] = [];
+      dayNs.forEach((n, i) => {
+        if (n < startN) return;
+        const role = roles[i];
+        let km: number;
+        if (role === "long") km = longKm;
+        else if (role === "quality") km = qualityKm;
+        else {
+          seen++;
+          if (light && seen > 2) return;
+          km = seen === 1 ? easyKm : Math.max(MIN_RUN_KM, round05(0.5 * longKm));
+        }
+        budget += km;
+        if (eventDays.has(n)) return;
+        // Langturen dagen før/etter delmålet blir uansett en rolig tur (aldri to harde dager på rad)
+        const nextTo = eventNs.some((e) => Math.abs(e - n) === 1);
+        if (role === "long" && nextTo && !light) items.push({ n, role, km: round05(0.6 * longKm), locked: true });
+        else items.push({ n, role, km: role === "quality" ? easyKm : km, locked: false });
+      });
+      const q = items.find((x) => x.role === "quality");
+      const rest = eventKm + items.reduce((a, x) => a + (x === q ? 0 : x.km), 0);
+      if (q && !eventOnTrainingDay && Math.min(rest, budget) >= 0.85 * budget) {
+        evPlan.set(q.n, { km: 0, rest: true });
+        items.splice(items.indexOf(q), 1);
+      }
+      let over = eventKm + items.reduce((a, x) => a + x.km, 0) - budget;
+      const long = items.find((x) => x.role === "long" && !x.locked);
+      if (over > 0.25 && long) {
+        const to = Math.max(easyKm, floor05(long.km - over));
+        over -= long.km - to;
+        if (to < long.km) evPlan.set(long.n, { km: to, note: `Kortere langtur: ${because}` });
+        long.km = to;
+      }
+      for (const x of items) {
+        if (x.role !== "quality") continue;
+        if (over > 0.25) {
+          over -= x.km;
+          evPlan.set(x.n, { km: 0, rest: true });
+        } else evPlan.set(x.n, { km: x.km, note: `Rolig i stedet for kvalitetsøkt: ${because}` });
+      }
+      for (const x of items) {
+        if (over <= 0.25 || x.role !== "easy") continue;
+        const to = Math.max(MIN_RUN_KM, floor05(x.km - over));
+        over -= x.km - to;
+        if (to < x.km) evPlan.set(x.n, { km: to, note: `Kortere tur: ${because}` });
+      }
+      // Resten av dagene går som planlagt
+      // (langturen ved siden av delmålet gjøres om til rolig tur av regelen om harde dager)
+      for (const x of items) if (!evPlan.has(x.n) && !x.locked) evPlan.set(x.n, { km: x.km });
+    }
 
     const weekSessions: EngineSession[] = [];
     let easySeen = 0;
@@ -489,6 +558,11 @@ export function generatePlan(input: EngineInput): EnginePlan {
       if (i < 0) continue;
 
       const role = roles[i];
+      const ev = evPlan.get(n);
+      if (ev?.rest) continue;
+      // Delmål i en uke med nedtrapping eller restitusjon: ligger det på en dag du ellers ikke
+      // trener, tar det plassen til kvalitetsdagen, så uka ikke får en ekstra tur.
+      if (eventWeek && !evPlan.size && role === "quality" && !eventOnTrainingDay && !keys.every(ordinaryKey)) continue;
       const span = spanAt(n);
       const key: PhaseKey = span?.key ?? "default";
       const goal = span?.goal ?? null;
@@ -528,7 +602,7 @@ export function generatePlan(input: EngineInput): EnginePlan {
             refKm,
             limitNote: note,
           });
-        } else if (role === "quality" && left >= 3 && ready && canBeHard(n)) {
+        } else if (role === "quality" && left >= 3 && ready && !eventWeek && canBeHard(n)) {
           const q = TAPER_QUALITY[cls];
           push(n, slot, "quality", q.title, `${q.desc} Totalt ca. ${fmtKm(km)} km. ${cutTxt}`, km, {
             zone: ZONE_THRESHOLD,
@@ -567,10 +641,16 @@ export function generatePlan(input: EngineInput): EnginePlan {
 
       // ── Vanlige uker: grunntrening, bygging og spissing ──
       if (role === "long") {
-        const { km, note } = capKm(n, longKm);
+        // I en uke med delmål kan langturen være kortet ned (se ukeplanen over)
+        const wantLong = ev ? ev.km : longKm;
+        const eventNote = ev?.note;
+        const { km, note: capNote } = capKm(n, wantLong);
+        const note = [eventNote, capNote].filter(Boolean).join(" ") || undefined;
         const wouldBeHard = isHardSession("long", km, longestIn(runs, n - WINDOW_DAYS, n - 1));
         if (wouldBeHard && !canBeHard(n)) {
           easySession(n, slot, round05(0.6 * km), key, goal, false, "Gjort om til rolig tur: aldri to harde dager på rad.");
+        } else if (eventNote && km <= easyKm + 1e-9) {
+          easySession(n, slot, km, key, goal, false, eventNote);
         } else {
           const reached = distGoal && key === "default" && km >= (distGoal.distanceKm ?? Infinity) - 1e-9;
           push(
@@ -582,11 +662,16 @@ export function generatePlan(input: EngineInput): EnginePlan {
             km,
             { zone: ZONE_EASY, pace: easyPaceRange, key, goal, limitNote: note }
           );
-          if (!light) level = km;
+          // En langtur som er kortet ned for delmålet senker ikke nivået
+          if (!light && wantLong >= longKm) level = km;
         }
         continue;
       }
 
+      if (role === "quality" && eventWeek) {
+        easySession(n, slot, ev ? ev.km : easyKm, key, goal, false, ev?.note ?? `Rolig i stedet for kvalitetsøkt: «${eventTitle}» er ukas harde økt.`);
+        continue;
+      }
       if (role === "quality") {
         const sinceTest = n - lastTestN;
         const testDue = testWeek && sinceTest >= (timeGoal ? 21 : 49);
@@ -643,7 +728,7 @@ export function generatePlan(input: EngineInput): EnginePlan {
       // ellers er ikke uka lettere når turene allerede er på minstelengden.
       easySeen++;
       if (light && easySeen > 2) continue;
-      easySession(n, slot, easySeen === 1 ? easyKm : Math.max(MIN_RUN_KM, round05(0.5 * longKm)), key, goal, false);
+      easySession(n, slot, ev ? ev.km : easySeen === 1 ? easyKm : Math.max(MIN_RUN_KM, round05(0.5 * longKm)), key, goal, false, ev?.note);
     }
 
     // Ukas fase: fasen til siste dag i uka med økt (løpsuka hører til nedtrappingen)
