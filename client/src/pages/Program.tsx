@@ -356,7 +356,10 @@ export default function Program() {
 
             <div className="sec-label" style={{ marginBottom: 6 }}>Legg til et løp</div>
             <p className="muted" style={{ marginTop: 0, fontSize: 13.5 }}>
-              Planen teller bakover fra dagen: bygging, spissing og nedtrapping. Du ser hva som endres før noe lagres, og fullførte økter røres aldri.
+              Planen teller bakover fra dagen: bygging, spissing og nedtrapping. Du ser hva som endres før noe lagres, og fullførte økter røres aldri.{" "}
+              <span className="link" onClick={() => navigate("/mal")}>
+                Tids-, distanse- og vanemål finner du under Mål →
+              </span>
             </p>
 
             <div className="grid g3" style={{ gap: 12 }}>

@@ -182,7 +182,14 @@ export default function Dashboard() {
             <div style={{ fontSize: 11, letterSpacing: 1.2, fontWeight: 700, color: "var(--primary-300)", textTransform: "uppercase" }}>
               Ditt mål
             </div>
-            <div style={{ fontSize: 24, fontWeight: 800, letterSpacing: -0.5, marginTop: 6 }}>{settings.race.name}</div>
+            <button
+              onClick={() => navigate("/mal")}
+              title="Se og endre målene dine"
+              style={{ font: "inherit", fontSize: 24, fontWeight: 800, letterSpacing: -0.5, marginTop: 6, background: "none", border: "none", color: "inherit", padding: 0, cursor: "pointer", textAlign: "left", display: "block" }}
+            >
+              {settings.race.name}
+              <i className="fa-solid fa-chevron-right" style={{ fontSize: 13, marginLeft: 10, opacity: 0.55 }} />
+            </button>
             {raceDays != null ? (
               <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginTop: 14 }}>
                 <span className="tnum" style={{ fontSize: 58, fontWeight: 800, lineHeight: 0.9, letterSpacing: -2 }}>

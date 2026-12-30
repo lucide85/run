@@ -112,7 +112,12 @@ export interface Goal {
   priority: "main" | "secondary";
   status: "active" | "done" | "cancelled";
   completedAt: string | null;
-  progress?: { weeks: number; hit: number; thisWeek: number };
+  /** Vanemål: uker i mål, og turer per uke de siste ukene (eldst først). */
+  progress?: { weeks: number; hit: number; thisWeek: number; perWeek: { monday: string; runs: number; current: boolean }[] };
+  /** Distanse-/tidsmål: beste så langt (km eller sekunder) i perioden vi har lett. */
+  best?: { best: number | null; bestDate: string | null; workoutId: number | null; windowDays: number } | null;
+  /** Det stående målet: siste 5 km-test som er løpt. */
+  lastTest?: { date: string; distanceKm: number | null; sec: number | null; workoutId: number | null } | null;
 }
 
 export interface GoalInput {
@@ -152,6 +157,8 @@ export interface GoalsOverview {
   spans: PhaseSpan[];
   steering: { goalId: number | null; kind: string; title: string; phaseKey: string; phaseName: string };
   warnings: string[];
+  /** Løpte kilometer per uke før inneværende uke (eldst først). */
+  past: { monday: string; km: number; runs: number }[];
 }
 
 /** Hva som vil endre seg hvis et mål legges til, endres eller fjernes. Ingenting er lagret. */

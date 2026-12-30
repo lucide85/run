@@ -5,10 +5,13 @@ import { currentUser } from "../auth.js";
 import { ah } from "../lib/http.js";
 import { osloDay } from "../lib/dates.js";
 import {
+  bestProgress,
   closeMainGoals,
   ensureUserGoals,
   habitProgress,
+  lastTest,
   listGoals,
+  pastWeeks,
   parseGoalInput,
   toEngineGoal,
   type GoalInput,
@@ -39,10 +42,17 @@ goalsRouter.get("/", ah(async (req, res) => {
   await ensureUserGoals(user);
   const goals = await listGoals(user.id);
   const outline = await planOutline(user);
+  // Hvert aktivt mål får med seg hvor langt brukeren er kommet
   const withProgress = await Promise.all(
-    goals.map(async (g) => (g.kind === "habit" && g.status === "active" ? { ...g, progress: await habitProgress(g) } : g))
+    goals.map(async (g) => {
+      if (g.status !== "active") return g;
+      if (g.kind === "habit") return { ...g, progress: await habitProgress(g) };
+      if (g.kind === "distance" || g.kind === "time") return { ...g, best: await bestProgress(g) };
+      if (g.kind === "default") return { ...g, lastTest: await lastTest(user.id) };
+      return g;
+    })
   );
-  res.json({ goals: withProgress, ...outline });
+  res.json({ goals: withProgress, ...outline, past: await pastWeeks(user.id) });
 }));
 
 /** Målene slik de blir hvis endringen gjennomføres – brukes av forhåndsvisningen. */

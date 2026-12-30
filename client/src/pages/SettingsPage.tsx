@@ -377,7 +377,7 @@ export default function SettingsPage({ onChange }: { onChange: () => void }) {
         </div>
         <div className="card-body">
           <p className="muted" style={{ fontSize: 13.5, marginTop: 0, marginBottom: 10 }}>
-            Det som styrer planen nå. Mål legger du til og fjerner under Treningsprogram.
+            Det som styrer planen nå. Mål legger du til, endrer og fjerner under <Link to="/mal" className="link">Mål</Link>.
           </p>
           <div style={{ fontSize: 14, fontWeight: 600 }}>
             {settings.race.name}

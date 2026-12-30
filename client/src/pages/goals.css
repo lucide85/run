@@ -1,0 +1,249 @@
+/* Målsiden (GoalsPage.tsx) */
+
+/* ---------- Lagret-melding ---------- */
+.goal-saved {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: var(--t-fullfort-bg);
+  color: #075C2A;
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-size: 14px;
+  margin-bottom: 18px;
+}
+.goal-saved > i { margin-top: 3px; }
+.goal-saved span { flex: 1; }
+.goal-x { background: none; border: none; color: inherit; cursor: pointer; padding: 2px 6px; opacity: 0.7; }
+.goal-x:hover { opacity: 1; }
+
+/* ---------- Velg type mål ---------- */
+.goal-kinds {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+}
+.goal-kind {
+  font: inherit;
+  text-align: left;
+  background: #fff;
+  border: 1.5px solid var(--border-default);
+  border-radius: 14px;
+  padding: 14px 14px 13px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: var(--fg-primary);
+  transition: border-color 150ms var(--ease), box-shadow 150ms var(--ease), transform 150ms var(--ease);
+}
+.goal-kind i { font-size: 18px; color: var(--primary-500); margin-bottom: 6px; }
+.goal-kind b { font-size: 14.5px; letter-spacing: -0.1px; }
+.goal-kind span { font-size: 12.5px; line-height: 1.4; color: var(--fg-secondary); }
+.goal-kind:hover { border-color: var(--primary-300); transform: translateY(-1px); box-shadow: 0 6px 16px rgba(0, 128, 148, 0.1); }
+.goal-kind:focus-visible { outline: 2px solid var(--primary-500); outline-offset: 2px; }
+.goal-kind.on { border-color: var(--primary-500); background: var(--primary-50); box-shadow: 0 0 0 3px rgba(0, 128, 148, 0.12); }
+
+/* ---------- Skjema ---------- */
+.goal-form { border: 1.5px solid var(--primary-300); }
+.goal-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px 16px;
+  margin-top: 18px;
+  align-items: start;
+}
+.goal-form .goal-kinds + .goal-fields { margin-top: 18px; }
+.goal-hint { font-size: 12px; color: var(--fg-secondary); }
+.goal-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.goal-preset {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-default);
+  background: #fff;
+  color: var(--fg-secondary);
+  cursor: pointer;
+}
+.goal-preset:hover { border-color: var(--primary-300); color: var(--primary-600); }
+.goal-preset.on { background: var(--primary-50); border-color: var(--primary-300); color: var(--primary-600); }
+.goal-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  border: 1px solid var(--border-default);
+  border-radius: 10px;
+  padding: 5px 6px;
+  background: #fff;
+  width: fit-content;
+}
+.goal-stepper b { font-size: 20px; min-width: 24px; text-align: center; }
+.goal-stepper button {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: none;
+  background: var(--primary-50);
+  color: var(--primary-600);
+  cursor: pointer;
+}
+.goal-stepper button:hover { background: var(--primary-100); }
+.goal-error {
+  margin-top: 14px;
+  background: var(--error-50);
+  color: var(--error-600);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 13.5px;
+  font-weight: 600;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* ---------- Bekreftelsen under figuren ---------- */
+.goal-pending { border: 1.5px solid var(--primary-300); box-shadow: 0 0 0 4px rgba(0, 128, 148, 0.08); }
+.goal-confirm {
+  background: var(--grey-50);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-top: 14px;
+}
+.goal-summary { font-size: 15px; font-weight: 700; line-height: 1.45; }
+.goal-warn {
+  font-size: 13px;
+  color: #7A5200;
+  margin-top: 8px;
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.goal-warn i { color: #B77B00; }
+.goal-conflict {
+  margin-top: 12px;
+  background: #FFF8E1;
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 13.5px;
+}
+
+/* ---------- Målkort ---------- */
+.goal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 16px;
+}
+.goal-card { padding: 18px 20px 14px; display: flex; flex-direction: column; }
+.goal-card.steer { box-shadow: inset 0 3px 0 var(--primary-500), var(--shadow-2); }
+.goal-top { display: flex; gap: 12px; align-items: center; }
+.goal-ico {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  font-size: 16px;
+  flex: 0 0 auto;
+  background: var(--primary-50);
+  color: var(--primary-500);
+}
+.goal-ico.k-date { background: var(--t-lop-bg); color: var(--t-lop); }
+.goal-ico.k-time { background: var(--t-kvalitet-bg); color: #9a6308; }
+.goal-ico.k-distance { background: var(--t-langtur-bg); color: var(--t-langtur); }
+.goal-ico.k-habit { background: var(--t-fullfort-bg); color: var(--t-fullfort); }
+.goal-title { font-size: 16.5px; font-weight: 800; letter-spacing: -0.2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.goal-meta { font-size: 12.5px; color: var(--fg-secondary); font-weight: 600; margin-top: 1px; }
+.goal-body { margin-top: 14px; flex: 1; }
+.goal-bigs { display: flex; gap: 22px; flex-wrap: wrap; margin-bottom: 12px; }
+.goal-big > div { font-size: 26px; font-weight: 800; letter-spacing: -0.8px; line-height: 1.05; }
+.goal-big small { font-size: 14px; font-weight: 700; color: var(--fg-secondary); letter-spacing: 0; }
+.goal-big span { font-size: 12px; color: var(--fg-secondary); font-weight: 600; }
+.goal-meter { height: 8px; border-radius: 99px; background: var(--grey-200); overflow: hidden; margin-bottom: 12px; }
+.goal-meter-fill { height: 100%; border-radius: 99px; background: var(--primary-500); transform-origin: left; animation: goal-grow 700ms var(--ease) both; }
+@keyframes goal-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+.goal-line { display: flex; gap: 9px; align-items: baseline; font-size: 13px; color: var(--fg-primary); margin-top: 7px; line-height: 1.45; }
+.goal-line > i { color: var(--fg-secondary); width: 14px; text-align: center; flex: 0 0 auto; font-size: 12px; }
+.goal-linkbtn { font: inherit; font-weight: 700; background: none; border: none; color: var(--primary-600); cursor: pointer; padding: 0; margin-left: 8px; }
+.goal-linkbtn:hover { text-decoration: underline; }
+.goal-actions {
+  display: flex;
+  gap: 4px;
+  border-top: 1px solid var(--grey-200);
+  margin-top: 14px;
+  padding-top: 10px;
+}
+.goal-actions button {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  background: none;
+  border: none;
+  color: var(--fg-secondary);
+  cursor: pointer;
+  padding: 5px 9px;
+  border-radius: 8px;
+}
+.goal-actions button:hover { background: var(--grey-100); color: var(--fg-primary); }
+.goal-actions button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Fasene fram mot et datomål */
+.goal-phases { position: relative; display: flex; gap: 2px; margin-bottom: 4px; }
+.goal-phase { height: 22px; border-radius: 5px; min-width: 6px; overflow: hidden; display: flex; align-items: center; }
+.goal-phase span { font-size: 11px; font-weight: 700; padding: 0 7px; white-space: nowrap; }
+.goal-phase.p-build { background: #8FD6E1; color: #06323A; }
+.goal-phase.p-sharpen { background: #1F8496; color: #fff; }
+.goal-phase.p-taper { background: #DDD3F6; color: #3B2A78; }
+.goal-now { position: absolute; top: -3px; bottom: -3px; width: 2px; background: #12262B; border-radius: 2px; }
+
+/* Vaneprikker: én kolonne per uke */
+.goal-dots {
+  display: flex;
+  gap: 6px;
+  align-items: flex-end;
+  margin: 2px 0 12px;
+  min-height: 40px;
+}
+.goal-dotcol {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 3px;
+  border-radius: 7px;
+}
+.goal-dotcol.cur { background: var(--primary-50); outline: 1px dashed var(--primary-300); }
+.goal-dotcol i {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1.5px solid #C5CDD0;
+  box-sizing: border-box;
+  display: block;
+}
+.goal-dotcol i.none { border-color: transparent; }
+.goal-dotcol i.on { background: var(--primary-500); border-color: var(--primary-500); animation: goal-pop 450ms cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+.goal-dotcol.hit i.on { background: var(--primary-600); border-color: var(--primary-600); }
+@keyframes goal-pop { from { transform: scale(0); } to { transform: scale(1); } }
+
+/* Tidligere mål */
+.goal-done { display: flex; gap: 10px; align-items: baseline; padding: 9px 0; font-size: 14px; border-bottom: 1px solid var(--grey-200); flex-wrap: wrap; }
+.goal-done:last-child { border-bottom: none; }
+.goal-done > i { color: var(--t-fullfort); }
+.goal-done .muted { font-size: 13px; }
+
+@media (max-width: 900px) {
+  .goal-kinds { grid-template-columns: 1fr 1fr; }
+}
+@media (max-width: 560px) {
+  .goal-kinds { grid-template-columns: 1fr; }
+  .goal-kind { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
+  .goal-kind i { margin-bottom: 0; }
+  .goal-kind span { flex-basis: 100%; }
+  .goal-grid { grid-template-columns: 1fr; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .goal-meter-fill, .goal-dotcol i.on { animation: none; }
+  .goal-kind { transition: none; }
+}

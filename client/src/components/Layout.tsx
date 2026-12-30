@@ -13,6 +13,7 @@ const TRENING: NavItem[] = [
   { to: "/", label: "Oversikt", icon: "fa-gauge-high", end: true },
   { to: "/kalender", label: "Kalender", icon: "fa-calendar-days" },
   { to: "/program", label: "Program", icon: "fa-clipboard-list" },
+  { to: "/mal", label: "Mål", icon: "fa-bullseye" },
   { to: "/okter", label: "Økter", icon: "fa-shoe-prints" },
   { to: "/progresjon", label: "Progresjon", icon: "fa-chart-line" },
   { to: "/kompis", label: "Kompis", icon: "fa-egg" },

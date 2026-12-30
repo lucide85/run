@@ -190,7 +190,9 @@ export function parseGoalInput(body: unknown, today: string): GoalInput {
     if (distanceKm == null || targetTimeSec == null) fail("Et tidsmål trenger både distanse og måltid.");
     out.distanceKm = distanceKm;
     out.targetTimeSec = Math.round(targetTimeSec!);
-    out.title ||= `${String(distanceKm).replace(".", ",")} km på måltid`;
+    const t = out.targetTimeSec;
+    const clock = t >= 3600 ? `${Math.floor(t / 3600)}:${String(Math.floor((t % 3600) / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}` : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`;
+    out.title ||= `${String(distanceKm).replace(".", ",")} km under ${clock}`;
   } else if (kind === "distance") {
     if (distanceKm == null) fail("Et distansemål trenger en distanse.");
     out.distanceKm = distanceKm;
@@ -288,8 +290,17 @@ export async function coachFocus(userId: number, today: string = osloDay(new Dat
   return parts.join(", ");
 }
 
+export interface HabitProgress {
+  /** Ferdige uker siden målet ble satt, og hvor mange av dem som nådde antallet. */
+  weeks: number;
+  hit: number;
+  thisWeek: number;
+  /** De siste ukene (eldst først, inneværende uke sist) – til prikkene på målsiden. */
+  perWeek: { monday: string; runs: number; current: boolean }[];
+}
+
 /** Vanemål: hvor mange av ukene siden målet ble satt har nok turer? */
-export async function habitProgress(goal: Goal, today: string = osloDay(new Date())): Promise<{ weeks: number; hit: number; thisWeek: number }> {
+export async function habitProgress(goal: Goal, today: string = osloDay(new Date())): Promise<HabitProgress> {
   const todayN = dayNum(today);
   const startMon = mondayOf(dayNum(osloDay(goal.createdAt)));
   const endN = Math.min(todayN, goal.endDate ? dayNum(goal.endDate.toISOString()) : todayN);
@@ -308,10 +319,107 @@ export async function habitProgress(goal: Goal, today: string = osloDay(new Date
   let weeks = 0;
   let hit = 0;
   const curMon = mondayOf(todayN);
+  const list: HabitProgress["perWeek"] = [];
   for (let m = startMon; m <= mondayOf(endN); m += 7) {
+    list.push({ monday: isoDay(m), runs: perWeek.get(m) ?? 0, current: m === curMon });
     if (m === curMon) continue; // inneværende uke er ikke ferdig
     weeks++;
     if ((perWeek.get(m) ?? 0) >= (goal.runsPerWeek ?? 1)) hit++;
   }
-  return { weeks, hit, thisWeek: perWeek.get(curMon) ?? 0 };
+  return { weeks, hit, thisWeek: perWeek.get(curMon) ?? 0, perWeek: list.slice(-12) };
+}
+
+export interface BestProgress {
+  /** Beste så langt: km for distansemål, sekunder for tidsmål. Null = ingen tur å vise til ennå. */
+  best: number | null;
+  bestDate: string | null;
+  workoutId: number | null;
+  /** Hvor langt tilbake vi har lett. */
+  windowDays: number;
+}
+
+/**
+ * Distanse- og tidsmål: hvor nær er du i dag? Ser på løpeturene de siste
+ * månedene (også før målet ble satt), så målet har et utgangspunkt fra dag én.
+ * Selve målet regnes bare som nådd av en tur løpt etter at det ble satt.
+ */
+export async function bestProgress(goal: Goal, today: string = osloDay(new Date())): Promise<BestProgress | null> {
+  if (!goal.distanceKm || (goal.kind !== "distance" && goal.kind !== "time")) return null;
+  const windowDays = goal.kind === "distance" ? 90 : 180;
+  const since = new Date(noonUtc(dayNum(today) - windowDays).getTime());
+  const from = goal.createdAt < since ? goal.createdAt : since;
+  const workouts = await prisma.workout.findMany({
+    where: { userId: goal.userId, startTime: { gte: from }, distanceKm: { not: null } },
+    select: { id: true, startTime: true, sport: true, rawType: true, distanceKm: true, streamsJson: goal.kind === "time" },
+    orderBy: { startTime: "asc" },
+  });
+  let best: number | null = null;
+  let bestDate: string | null = null;
+  let workoutId: number | null = null;
+  for (const w of workouts) {
+    if (!isRunningSport(w.sport, w.rawType) || !w.distanceKm) continue;
+    let value: number | null = null;
+    if (goal.kind === "distance") value = w.distanceKm;
+    else if (w.distanceKm >= goal.distanceKm - 0.02) {
+      let streams: unknown[] = [];
+      try {
+        const raw = (w as { streamsJson?: string | null }).streamsJson;
+        streams = raw ? JSON.parse(raw) : [];
+      } catch {
+        streams = [];
+      }
+      value = bestSegmentSec(streams as { t?: number; distanceKm?: number }[], goal.distanceKm);
+    }
+    if (value == null) continue;
+    const better = best == null || (goal.kind === "distance" ? value > best : value < best);
+    if (better) {
+      best = value;
+      bestDate = osloDay(w.startTime);
+      workoutId = w.id;
+    }
+  }
+  return { best, bestDate, workoutId, windowDays };
+}
+
+/** Det stående målet: siste 5 km-test som er løpt, så framgangen har et tall. */
+export async function lastTest(userId: number): Promise<{ date: string; distanceKm: number | null; sec: number | null; workoutId: number | null } | null> {
+  const s = await prisma.plannedSession.findFirst({
+    where: { userId, type: "test", status: "completed" },
+    orderBy: { date: "desc" },
+    include: { workout: { select: { id: true, startTime: true, distanceKm: true, durationSec: true, streamsJson: true } } },
+  });
+  if (!s) return null;
+  const km = s.plannedDistanceKm ?? null;
+  let sec: number | null = null;
+  if (s.workout && km) {
+    try {
+      const streams = s.workout.streamsJson ? JSON.parse(s.workout.streamsJson) : [];
+      sec = bestSegmentSec(streams, km);
+    } catch {
+      sec = null;
+    }
+    // Uten strøm: bruk hele turen hvis den er omtrent så lang som testen
+    if (sec == null && s.workout.durationSec && s.workout.distanceKm && Math.abs(s.workout.distanceKm - km) <= 0.3) sec = Math.round(s.workout.durationSec);
+  }
+  return { date: osloDay(s.workout?.startTime ?? s.date), distanceKm: km, sec, workoutId: s.workout?.id ?? null };
+}
+
+/** Løpte kilometer per uke de siste ukene (eldst først, uten inneværende uke). */
+export async function pastWeeks(userId: number, count = 6, today: string = osloDay(new Date())): Promise<{ monday: string; km: number; runs: number }[]> {
+  const curMon = mondayOf(dayNum(today));
+  const startMon = curMon - count * 7;
+  const workouts = await prisma.workout.findMany({
+    where: { userId, startTime: { gte: new Date(noonUtc(startMon).getTime() - 14 * 3_600_000) } },
+    select: { startTime: true, sport: true, rawType: true, distanceKm: true },
+  });
+  const out = Array.from({ length: count }, (_, i) => ({ monday: isoDay(startMon + i * 7), km: 0, runs: 0 }));
+  for (const w of workouts) {
+    if (!isRunningSport(w.sport, w.rawType)) continue;
+    const m = mondayOf(dayNum(osloDay(w.startTime)));
+    const i = (m - startMon) / 7;
+    if (i < 0 || i >= count) continue;
+    out[i].km += w.distanceKm ?? 0;
+    out[i].runs++;
+  }
+  return out.map((w) => ({ ...w, km: Math.round(w.km * 10) / 10 }));
 }

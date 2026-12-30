@@ -15,6 +15,7 @@ import SettingsPage from "./pages/SettingsPage";
 import Admin from "./pages/Admin";
 import CompanionPage from "./pages/CompanionPage";
 import RecordsPage from "./pages/RecordsPage";
+import GoalsPage from "./pages/GoalsPage";
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
@@ -67,6 +68,7 @@ export default function App() {
         <Route path="/" element={<Dashboard />} />
         <Route path="/kalender" element={<CalendarPage />} />
         <Route path="/program" element={<Program />} />
+        <Route path="/mal" element={<GoalsPage />} />
         <Route path="/okter" element={<Workouts />} />
         <Route path="/okter/:id" element={<WorkoutDetail />} />
         <Route path="/plan/:id" element={<PlanSessionDetail />} />
