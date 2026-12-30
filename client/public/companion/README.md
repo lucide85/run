@@ -1,7 +1,27 @@
-# Treningskompis – figurbilder
+# Treningskompis – figurene
 
-Denne mappen inneholder figurene til Treningskompisen – en liten blob-skapning
-som utvikler seg etter hvert som du fullfører økter i 10 km-programmet.
+Treningskompisen er en liten turkis fugl som klekkes fra egget og utvikler seg
+etter hvert som du fullfører økter.
+
+## To måter å tegne kompisen på
+
+`COMPANION_STYLE` i `client/src/lib/companion.ts` velger:
+
+- **`"tegnet"` (standard):** figuren tegnes i kode i
+  `client/src/components/CompanionFigure.tsx` (SVG). Den er bygget av løse deler
+  – kropp, øyne, vinger, bein, dusk, pannebånd, kappe – så hver del kan bevege
+  seg for seg. Bevegelsene ligger i `client/src/components/companion.css`
+  (klassene `kf-*`): den puster og blunker, tripper når den er klar, hopper og
+  slår med vingene når den jubler, vugger når den er fornøyd og sover med z-er
+  når den døser. Trykk på figuren, så hopper den. Alt står stille for de som
+  har slått på «redusert bevegelse».
+- **`"bilde"`:** de eldre, ferdig rendrede bildene i denne mappen
+  (`stage-<n>.webp` / `stage-<n>.svg`). De er stillbilder og kan bare «puste».
+  Bildene er ikke slettet, og resten av denne fila beskriver hvordan de lages.
+
+Vil du ha malte eller 3D-rendrede figurer som også beveger seg, må figuren
+leveres i lag eller som animasjonsfil (f.eks. Rive eller Lottie) – ett flatt
+bilde per steg kan ikke blunke eller løpe.
 
 ## Stegene
 

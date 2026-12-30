@@ -13,17 +13,27 @@ import {
   computeStage,
   evolutionHistory,
   nextStageProgress,
-  stageImageUrl,
-  handleStageImageError,
   streakWeeks,
 } from "../lib/companion";
+import { PokeFigure } from "../components/Companion";
+import { CompanionFigure } from "../components/CompanionFigure";
 import "../components/companion.css";
+
+const MOODS: { key: CompanionMood; label: string }[] = [
+  { key: "jubler", label: "Jubler" },
+  { key: "fornøyd", label: "Fornøyd" },
+  { key: "klar", label: "Klar" },
+  { key: "døser", label: "Døser" },
+];
 
 export default function CompanionPage() {
   const [sessions, setSessions] = useState<PlannedSession[]>([]);
   const [workouts, setWorkouts] = useState<Workout[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  // Forhåndsvis et annet humør eller steg (endrer ingenting – bare for moro)
+  const [tryMood, setTryMood] = useState<CompanionMood | null>(null);
+  const [tryStage, setTryStage] = useState<CompanionStage | null>(null);
 
   async function load() {
     setLoading(true);
@@ -75,6 +85,8 @@ export default function CompanionPage() {
   }
 
   const info = COMPANION_STAGES[stage];
+  const shownStage = tryStage ?? stage;
+  const shownMood = tryMood ?? mood;
   const pct =
     progress && progress.neededInStage > 0
       ? Math.min(100, (progress.doneInStage / progress.neededInStage) * 100)
@@ -86,15 +98,7 @@ export default function CompanionPage() {
 
       {/* Stor figur med humør */}
       <div className="card companion-hero fadein" style={{ marginBottom: 18 }}>
-        <img
-          src={stageImageUrl(stage)}
-          data-stage={stage}
-          onError={handleStageImageError}
-          alt={`Treningskompisen din: ${info.name}`}
-          className="companion-hero-figure"
-          width={220}
-          height={220}
-        />
+        <PokeFigure stage={shownStage} mood={shownMood} size={220} className="companion-hero-figure" />
         <div style={{ flex: "1 1 260px", minWidth: 0 }}>
           <div className="companion-kicker">Steg {stage} av 5</div>
           <div className="companion-hero-name">
@@ -103,6 +107,25 @@ export default function CompanionPage() {
           </div>
           <div className="companion-hero-desc">{info.description}</div>
           <div className="companion-caption" style={{ marginTop: 10 }}>{MOOD_CAPTIONS[mood]}</div>
+
+          <div className="companion-moods" role="group" aria-label="Se kompisen i et annet humør">
+            {MOODS.map((m) => (
+              <button
+                key={m.key}
+                type="button"
+                className={`companion-mood-chip ${shownMood === m.key ? "on" : ""}`}
+                aria-pressed={shownMood === m.key}
+                onClick={() => setTryMood(m.key === mood ? null : m.key)}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+          <div className="companion-progress-label">
+            {tryMood || tryStage != null
+              ? `Forhåndsvisning${tryStage != null ? `: ${COMPANION_STAGES[tryStage].name}` : ""}. Trykk på figuren for et hopp.`
+              : "Trykk på figuren for et hopp – eller prøv et annet humør."}
+          </div>
 
           {progress ? (
             <div className="companion-progress">
@@ -135,14 +158,17 @@ export default function CompanionPage() {
                 <div
                   key={s.stage}
                   className={`companion-gallery-item ${locked ? "locked" : ""} ${current ? "current" : ""}`}
+                  onClick={locked ? undefined : () => setTryStage(s.stage === stage ? null : s.stage)}
+                  style={locked ? undefined : { cursor: "pointer" }}
+                  title={locked ? undefined : "Vis dette steget"}
                 >
-                  <img
-                    src={stageImageUrl(s.stage)}
-                    data-stage={s.stage}
-                    onError={handleStageImageError}
-                    alt={locked ? "Låst utviklingssteg" : s.name}
-                    width={84}
-                    height={84}
+                  <CompanionFigure
+                    stage={s.stage}
+                    mood="fornøyd"
+                    size={84}
+                    locked={locked}
+                    paused={!current}
+                    label={locked ? "Låst utviklingssteg" : s.name}
                   />
                   {locked && (
                     <div className="companion-gallery-q" aria-hidden="true">?</div>

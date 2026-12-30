@@ -9,7 +9,17 @@ import type { PlannedSession, Workout } from "../api/client";
 export type CompanionStage = 0 | 1 | 2 | 3 | 4 | 5;
 
 /**
- * Foretrukket bildeformat for figurene i client/public/companion/.
+ * Hvordan kompisen tegnes:
+ *  - "tegnet": figuren tegnes i kode (components/CompanionFigure.tsx) og er
+ *    bygget av løse deler, så den kan blunke, trippe, hoppe og sove.
+ *  - "bilde": de eldre, ferdig rendrede bildene i client/public/companion/
+ *    (stillbilder som bare «puster»).
+ */
+export const COMPANION_STYLE: "tegnet" | "bilde" = "tegnet";
+
+/**
+ * Foretrukket bildeformat for figurene i client/public/companion/
+ * (brukes når COMPANION_STYLE er "bilde").
  * "webp" = de AI-rendrede 3D-bildene. Finnes ikke webp-fila (ennå),
  * faller <img> automatisk tilbake til den håndtegnede SVG-en via
  * stageImageFallbackUrl + handleStageImageError – så appen viser alltid
@@ -56,7 +66,7 @@ export const COMPANION_STAGES: CompanionStageInfo[] = [
   {
     stage: 1,
     name: "Nøstet",
-    description: "Nyklekket og nysgjerrig – titter fram fra skallet og heier på hver eneste tur.",
+    description: "Nyklekket og nysgjerrig – sitter fortsatt halvveis i skallet og heier på hver eneste tur.",
   },
   {
     stage: 2,
@@ -71,7 +81,7 @@ export const COMPANION_STAGES: CompanionStageInfo[] = [
   {
     stage: 4,
     name: "Raketten",
-    description: "Strømlinjeformet og lynrask. Vinden har begynt å be om forsprang.",
+    description: "Visir, fart og flyt. Vinden har begynt å be om forsprang.",
   },
   {
     stage: 5,

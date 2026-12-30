@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { PlannedSession, Workout } from "../api/client";
 import { Button } from "./ui";
@@ -10,19 +10,102 @@ import {
   computeMood,
   computeStage,
   nextStageProgress,
-  stageImageUrl,
-  handleStageImageError,
   streakWeeks,
 } from "../lib/companion";
+import { CompanionFigure } from "./CompanionFigure";
 import "./companion.css";
 
-/** CSS-vennlige klassenavn uten æøå. */
-const MOOD_CLASS: Record<CompanionMood, string> = {
-  jubler: "jubler",
-  fornøyd: "fornoyd",
-  klar: "klar",
-  døser: "doser",
-};
+const CONFETTI_COLORS = ["#62C9D9", "#FF9F68", "#F5C13C", "#7A52CC", "#0E8540", "#D7263D"];
+
+/** Figur du kan trykke på: kompisen gjør et lite hopp. */
+export function PokeFigure({
+  stage,
+  mood,
+  size,
+  className,
+}: {
+  stage: CompanionStage;
+  mood: CompanionMood;
+  size: number;
+  className?: string;
+}) {
+  const [poked, setPoked] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  function poke() {
+    setPoked(false);
+    window.clearTimeout(timer.current);
+    // Neste bilde: slik at animasjonen starter på nytt også ved raske trykk
+    requestAnimationFrame(() => {
+      setPoked(true);
+      timer.current = window.setTimeout(() => setPoked(false), 800);
+    });
+  }
+  return (
+    <button type="button" className="companion-poke" onClick={poke} aria-label="Klapp kompisen">
+      <CompanionFigure stage={stage} mood={mood} size={size} className={`${className ?? ""} ${poked ? "kf-poke" : ""}`} />
+    </button>
+  );
+}
+
+/**
+ * Utviklingsseremonien: det gamle steget rister og lyser opp, så et glimt –
+ * og det nye steget spretter fram med stråler og konfetti.
+ */
+function Ceremony({ stage, onClose }: { stage: CompanionStage; onClose: () => void }) {
+  const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const [phase, setPhase] = useState<"before" | "after">(reduced || stage === 0 ? "after" : "before");
+  useEffect(() => {
+    if (phase !== "before") return;
+    const t = window.setTimeout(() => setPhase("after"), 1150);
+    return () => window.clearTimeout(t);
+  }, [phase]);
+  const info = COMPANION_STAGES[stage];
+  const shown = phase === "before" ? ((stage - 1) as CompanionStage) : stage;
+
+  return (
+    <div className={`companion-overlay phase-${phase}`} role="dialog" aria-modal="true" aria-label="Kompisen din har utviklet seg">
+      <div className="companion-overlay-inner">
+        {phase === "after" && (
+          <div className="companion-confetti" aria-hidden="true">
+            {Array.from({ length: 18 }, (_, i) => (
+              <i
+                key={i}
+                style={{
+                  left: `${4 + ((i * 53) % 92)}%`,
+                  background: CONFETTI_COLORS[i % CONFETTI_COLORS.length],
+                  animationDelay: `${(i % 6) * 0.12}s`,
+                  animationDuration: `${2 + (i % 5) * 0.22}s`,
+                  width: i % 3 === 0 ? 6 : 8,
+                }}
+              />
+            ))}
+          </div>
+        )}
+        <div className="companion-stage">
+          {phase === "after" && <div className="companion-rays" aria-hidden="true" />}
+          <CompanionFigure
+            key={phase}
+            stage={shown}
+            mood={phase === "after" ? "jubler" : "klar"}
+            size={180}
+            paused={phase === "before"}
+            className="companion-overlay-figure"
+            label=""
+          />
+          {phase === "after" && !reduced && <div className="companion-flash" aria-hidden="true" />}
+        </div>
+        <div className="companion-overlay-title">
+          {phase === "before" ? "Noe skjer med kompisen din …" : `✨ Kompisen din har utviklet seg til ${info.name}!`}
+        </div>
+        <div className="companion-overlay-desc">{info.description}</div>
+        <Button onClick={onClose} disabled={phase === "before"}>
+          Fantastisk!
+        </Button>
+      </div>
+    </div>
+  );
+}
 
 function storageKey(userId?: number): string {
   return `companion.stage.${userId ?? 0}`;
@@ -109,21 +192,8 @@ export function Companion({
     <>
       <div className="card card-pad companion-card fadein">
         <div className="companion-row">
-          <div className={`companion-figure-wrap mood-${MOOD_CLASS[mood]}`}>
-            <img
-              src={stageImageUrl(data.stage)}
-              data-stage={data.stage}
-              onError={handleStageImageError}
-              alt={`Treningskompisen din: ${info.name}`}
-              className="companion-figure"
-              width={130}
-              height={130}
-            />
-            {mood === "døser" && (
-              <span className="companion-zzz" aria-hidden="true">
-                💤
-              </span>
-            )}
+          <div className="companion-figure-wrap">
+            <PokeFigure stage={data.stage} mood={mood} size={130} className="companion-figure" />
           </div>
 
           <div className="companion-info">
@@ -155,31 +225,7 @@ export function Companion({
       </div>
 
       {ceremonyStage != null && COMPANION_STAGES[ceremonyStage] && (
-        <div
-          className="companion-overlay"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Kompisen din har utviklet seg"
-        >
-          <div className="companion-overlay-inner">
-            <img
-              src={stageImageUrl(ceremonyStage)}
-              data-stage={ceremonyStage}
-              onError={handleStageImageError}
-              alt=""
-              className="companion-overlay-figure"
-              width={180}
-              height={180}
-            />
-            <div className="companion-overlay-title">
-              ✨ Kompisen din har utviklet seg til {COMPANION_STAGES[ceremonyStage].name}!
-            </div>
-            <div className="companion-overlay-desc">
-              {COMPANION_STAGES[ceremonyStage].description}
-            </div>
-            <Button onClick={closeCeremony}>Fantastisk!</Button>
-          </div>
-        </div>
+        <Ceremony stage={ceremonyStage} onClose={closeCeremony} />
       )}
     </>
   );
