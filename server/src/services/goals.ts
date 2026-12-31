@@ -6,6 +6,7 @@ import { DEFAULT_GOAL_TITLE } from "../engine/plan.js";
 import { isRunningSport } from "../engine/match.js";
 import type { EngineGoal, GoalKind } from "../engine/types.js";
 import { bestSegmentSec } from "./records.js";
+import { completedTests, type TestResult } from "./easyPace.js";
 
 /**
  * Mål (v2). Alle brukere har nøyaktig ett stående mål uten dato («Bli en
@@ -381,27 +382,10 @@ export async function bestProgress(goal: Goal, today: string = osloDay(new Date(
   return { best, bestDate, workoutId, windowDays };
 }
 
-/** Det stående målet: siste 5 km-test som er løpt, så framgangen har et tall. */
-export async function lastTest(userId: number): Promise<{ date: string; distanceKm: number | null; sec: number | null; workoutId: number | null } | null> {
-  const s = await prisma.plannedSession.findFirst({
-    where: { userId, type: "test", status: "completed" },
-    orderBy: { date: "desc" },
-    include: { workout: { select: { id: true, startTime: true, distanceKm: true, durationSec: true, streamsJson: true } } },
-  });
-  if (!s) return null;
-  const km = s.plannedDistanceKm ?? null;
-  let sec: number | null = null;
-  if (s.workout && km) {
-    try {
-      const streams = s.workout.streamsJson ? JSON.parse(s.workout.streamsJson) : [];
-      sec = bestSegmentSec(streams, km);
-    } catch {
-      sec = null;
-    }
-    // Uten strøm: bruk hele turen hvis den er omtrent så lang som testen
-    if (sec == null && s.workout.durationSec && s.workout.distanceKm && Math.abs(s.workout.distanceKm - km) <= 0.3) sec = Math.round(s.workout.durationSec);
-  }
-  return { date: osloDay(s.workout?.startTime ?? s.date), distanceKm: km, sec, workoutId: s.workout?.id ?? null };
+/** Det stående målet: siste test som er løpt, så framgangen har et tall. */
+export async function lastTest(userId: number): Promise<TestResult | null> {
+  const tests = await completedTests(userId);
+  return tests.length ? tests[tests.length - 1] : null;
 }
 
 /** Løpte kilometer per uke de siste ukene (eldst først, uten inneværende uke). */

@@ -116,8 +116,30 @@ export interface Goal {
   progress?: { weeks: number; hit: number; thisWeek: number; perWeek: { monday: string; runs: number; current: boolean }[] };
   /** Distanse-/tidsmål: beste så langt (km eller sekunder) i perioden vi har lett. */
   best?: { best: number | null; bestDate: string | null; workoutId: number | null; windowDays: number } | null;
-  /** Det stående målet: siste 5 km-test som er løpt. */
+  /** Det stående målet: siste test som er løpt. */
   lastTest?: { date: string; distanceKm: number | null; sec: number | null; workoutId: number | null } | null;
+}
+
+/** En rolig tur målt som tempo ved rolig puls (sek/km ved referansepulsen). */
+export interface EasyPacePoint {
+  date: string;
+  workoutId: number;
+  name: string | null;
+  distanceKm: number | null;
+  paceSec: number;
+  /** Median av de sju siste turene – null til det er nok turer. */
+  trendSec: number | null;
+  /** Minutter av turen som lå i rolig sone. */
+  zoneMin: number;
+}
+
+/** «Blir jeg bedre?»: tempo ved rolig puls tur for tur, og testene som er løpt. */
+export interface EasyPaceData {
+  refHr: number;
+  zoneMin: number;
+  zoneMax: number;
+  points: EasyPacePoint[];
+  tests: { date: string; distanceKm: number | null; sec: number | null; workoutId: number | null }[];
 }
 
 export interface GoalInput {
@@ -405,6 +427,7 @@ export const api = {
 
   // mål (v2)
   goals: () => req<GoalsOverview>("/api/goals"),
+  easyPace: () => req<EasyPaceData>("/api/goals/easy-pace"),
   goalPreview: (body: { action: "add" | "update" | "remove"; id?: number; goal?: GoalInput; demoteGoalId?: number }) =>
     req<GoalPreview>("/api/goals/preview", { method: "POST", body: JSON.stringify(body) }),
   goalAdd: (body: { goal: GoalInput; demoteGoalId?: number }) =>

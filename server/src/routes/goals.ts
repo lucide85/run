@@ -17,6 +17,7 @@ import {
   type GoalInput,
 } from "../services/goals.js";
 import { planOutline, previewGoals, replanFromToday } from "../services/planner.js";
+import { easyPaceSeries } from "../services/easyPace.js";
 import type { EngineGoal } from "../engine/types.js";
 
 export const goalsRouter = Router();
@@ -53,6 +54,12 @@ goalsRouter.get("/", ah(async (req, res) => {
     })
   );
   res.json({ goals: withProgress, ...outline, past: await pastWeeks(user.id) });
+}));
+
+// «Blir jeg bedre?»: tempo ved rolig puls tur for tur, og testene som er løpt
+goalsRouter.get("/easy-pace", ah(async (req, res) => {
+  const user = await currentUser(req);
+  res.json(await easyPaceSeries(user));
 }));
 
 /** Målene slik de blir hvis endringen gjennomføres – brukes av forhåndsvisningen. */

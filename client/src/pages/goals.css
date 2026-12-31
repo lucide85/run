@@ -137,6 +137,11 @@
 }
 .goal-card { padding: 18px 20px 14px; display: flex; flex-direction: column; }
 .goal-card.steer { box-shadow: inset 0 3px 0 var(--primary-500), var(--shadow-2); }
+/* Det stående målet går over hele bredden: poengtavla til venstre, fakta til høyre */
+.goal-card.wide { grid-column: 1 / -1; }
+.goal-split { display: grid; grid-template-columns: minmax(0, 1fr) 250px; gap: 8px 32px; align-items: start; }
+.goal-split-main { min-width: 0; }
+.goal-split-side { border-left: 1px solid var(--grey-200); padding-left: 24px; }
 .goal-top { display: flex; gap: 12px; align-items: center; }
 .goal-ico {
   width: 40px;
@@ -234,6 +239,8 @@
 
 @media (max-width: 900px) {
   .goal-kinds { grid-template-columns: 1fr 1fr; }
+  .goal-split { grid-template-columns: 1fr; }
+  .goal-split-side { border-left: none; padding-left: 0; border-top: 1px solid var(--grey-200); padding-top: 14px; margin-top: 6px; }
 }
 @media (max-width: 560px) {
   .goal-kinds { grid-template-columns: 1fr; }

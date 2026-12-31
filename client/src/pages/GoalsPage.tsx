@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, Goal, GoalInput, GoalPreview, GoalsOverview, PlannedSession, Settings } from "../api/client";
+import { api, EasyPaceData, Goal, GoalInput, GoalPreview, GoalsOverview, PlannedSession, Settings } from "../api/client";
 import { PageTitle, Button, Card, Spinner } from "../components/ui";
 import { PlanRoad, RoadFlag } from "../components/PlanRoad";
+import { EasyPace } from "../components/EasyPace";
 import { dateNo, dateShort } from "../lib/format";
 import "./goals.css";
 
@@ -127,6 +128,8 @@ export default function GoalsPage() {
   const [ov, setOv] = useState<GoalsOverview | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [sessions, setSessions] = useState<PlannedSession[]>([]);
+  // Poengtavla for det stående målet: undefined = henter, null = kunne ikke hentes
+  const [easy, setEasy] = useState<EasyPaceData | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState<FormState | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -149,6 +152,8 @@ export default function GoalsPage() {
   }
   useEffect(() => {
     load();
+    // Figuren er et tillegg – siden skal vises selv om den feiler
+    api.easyPace().then(setEasy, () => setEasy(null));
   }, []);
 
   const active = useMemo(() => (ov?.goals ?? []).filter((g) => g.status === "active"), [ov]);
@@ -509,6 +514,7 @@ export default function GoalsPage() {
             ov={ov}
             settings={settings}
             sessions={sessions}
+            easy={easy}
             steering={steering.goalId === g.id}
             busy={busy}
             onEdit={() => openForm(formFromGoal(g))}
@@ -563,6 +569,7 @@ function GoalCard({
   ov,
   settings,
   sessions,
+  easy,
   steering,
   busy,
   onEdit,
@@ -573,6 +580,7 @@ function GoalCard({
   ov: GoalsOverview;
   settings: Settings;
   sessions: PlannedSession[];
+  easy: EasyPaceData | null | undefined;
   steering: boolean;
   busy: boolean;
   onEdit: () => void;
@@ -595,7 +603,7 @@ function GoalCard({
           : "Følges opp ved hver tur";
 
   return (
-    <div className={`card goal-card ${steering ? "steer" : ""}`}>
+    <div className={`card goal-card ${steering ? "steer" : ""} ${g.kind === "default" ? "wide" : ""}`}>
       <div className="goal-top">
         <div className={`goal-ico k-${g.kind}`}>
           <i className={`fa-solid ${KIND_ICON[g.kind]}`} />
@@ -609,7 +617,7 @@ function GoalCard({
       </div>
 
       <div className="goal-body">
-        {g.kind === "default" && <DefaultBody g={g} ov={ov} settings={settings} sessions={sessions} onOpenWorkout={onOpenWorkout} />}
+        {g.kind === "default" && <DefaultBody g={g} ov={ov} settings={settings} sessions={sessions} easy={easy} onOpenWorkout={onOpenWorkout} />}
         {g.kind === "date" && <DateBody g={g} ov={ov} />}
         {g.kind === "time" && <BestBody g={g} onOpenWorkout={onOpenWorkout} />}
         {g.kind === "distance" && <BestBody g={g} onOpenWorkout={onOpenWorkout} />}
@@ -655,18 +663,20 @@ function Meter({ pct, label }: { pct: number; label: string }) {
   );
 }
 
-/** Det stående målet: blokka, gjennomføringen og siste test. */
+/** Det stående målet: «Blir jeg bedre?» som poengtavle, og blokka, gjennomføringen og testene ved siden av. */
 function DefaultBody({
   g,
   ov,
   settings,
   sessions,
+  easy,
   onOpenWorkout,
 }: {
   g: Goal;
   ov: GoalsOverview;
   settings: Settings;
   sessions: PlannedSession[];
+  easy: EasyPaceData | null | undefined;
   onOpenWorkout: (id: number) => void;
 }) {
   const focus = settings.focus;
@@ -677,10 +687,22 @@ function DefaultBody({
     return t < end && t >= end - 28 * 86_400_000;
   });
   const completed = due.filter((s) => s.status === "completed").length;
-  const nextTest = ov.weeks.flatMap((w) => w.sessions).find((s) => s.type === "test");
+  // Delmål ligger også som «test» i planen – her gjelder bare de egentlige testene
+  const nextTest = ov.weeks.flatMap((w) => w.sessions).find((s) => s.type === "test" && /km-test$/.test(s.title));
   const lt = g.lastTest;
   return (
-    <>
+    <div className="goal-split">
+      <div className="goal-split-main">
+        <div className="sec-label" style={{ marginBottom: 8 }}>Blir jeg bedre?</div>
+        {easy ? (
+          <EasyPace data={easy} nextTest={nextTest?.date ?? null} onOpenWorkout={onOpenWorkout} />
+        ) : easy === null ? (
+          <div className="muted" style={{ fontSize: 13.5 }}>Kunne ikke hente tempo ved rolig puls akkurat nå.</div>
+        ) : (
+          <Spinner />
+        )}
+      </div>
+      <div className="goal-split-side">
       <div className="goal-bigs">
         <Big value={focus?.blockWeek != null ? String(focus.blockWeek) : "–"} unit="/ 4" label={focus?.lightWeek ? "uke i blokka – lett uke" : "uke i blokka"} />
         <Big value={due.length ? `${completed}` : "–"} unit={due.length ? `/ ${due.length}` : undefined} label="økter fullført siste 4 uker" />
@@ -705,7 +727,8 @@ function DefaultBody({
         <i className="fa-regular fa-calendar" />
         <span>{nextTest ? `Neste test: ${dateNo(nextTest.date)}` : "Tester legges i lette uker, omtrent hver åttende uke."}</span>
       </div>
-    </>
+      </div>
+    </div>
   );
 }
 

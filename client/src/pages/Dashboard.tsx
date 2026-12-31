@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { api, Me, PlannedSession, Settings, Workout, FitnessData, WeatherUpcoming } from "../api/client";
+import { api, EasyPaceData, Me, PlannedSession, Settings, Workout, FitnessData, WeatherUpcoming } from "../api/client";
 import { Button, PageTitle, Spinner, Ring, TypeBadge } from "../components/ui";
 import { dateNo, dist, pace, timeHms, SESSION_COLORS } from "../lib/format";
 import { SyncButton } from "../components/SyncButton";
 import { Companion } from "../components/Companion";
 import { WeatherChip } from "../components/WeatherChip";
+import { easyPaceDelta, easyPaceSummary } from "../components/EasyPace";
 
 // Modul-nivå vakt så auto-synk bare fyres én gang per sidelast
 // (React StrictMode dobbeltmonterer effekter i dev).
@@ -32,6 +33,7 @@ export default function Dashboard() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   const [fitness, setFitness] = useState<FitnessData | null>(null);
+  const [easy, setEasy] = useState<EasyPaceData | null>(null);
   const [weather, setWeather] = useState<WeatherUpcoming | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -48,6 +50,8 @@ export default function Dashboard() {
         api.fitness().catch(() => null),
         api.weatherUpcoming().catch(() => null),
       ]);
+      // Tallet for det stående målet hentes ved siden av – det skal ikke forsinke resten
+      api.easyPace().then(setEasy, () => setEasy(null));
       setSessions(s);
       setWorkouts(w);
       setSettings(st);
@@ -149,6 +153,9 @@ export default function Dashboard() {
   const focus = settings.focus ?? null;
   const raceDays = focus?.daysLeft ?? (settings.race.date ? Math.max(0, daysUntil(settings.race.date)) : null);
   const prediction = fitness?.prediction?.current ?? null;
+  // Det stående målets tall: tempo ved rolig puls nå, og endringen siste halvår
+  const easySum = easy ? easyPaceSummary(easy, 183) : null;
+  const easyDelta = easySum && easySum.daysOld <= 21 ? easyPaceDelta(easySum) : null;
   const forecastFor = (sessionId: number) =>
     weather?.sessions?.find((x) => x.sessionId === sessionId)?.forecast ?? null;
   const phaseName = next?.phaseName ?? sessions.find((s) => s.status !== "completed")?.phaseName ?? "";
@@ -218,6 +225,13 @@ export default function Dashboard() {
               <div style={{ fontSize: 13, color: "rgba(255,255,255,0.55)", marginTop: 8 }}>
                 <i className="fa-regular fa-calendar" style={{ marginRight: 7 }} />
                 {dateNo(settings.race.date)}
+              </div>
+            )}
+            {easySum && (
+              <div style={{ fontSize: 13, color: "rgba(255,255,255,0.55)", marginTop: 8 }}>
+                <i className="fa-solid fa-heart-pulse" style={{ marginRight: 7 }} />
+                Tempo ved rolig puls: <b style={{ color: "rgba(255,255,255,0.85)" }} className="tnum">{pace(easySum.paceSec)} /km</b>
+                {easyDelta && easyDelta.dir !== "flat" ? ` · ${easyDelta.text}` : ""}
               </div>
             )}
             {prediction && (
